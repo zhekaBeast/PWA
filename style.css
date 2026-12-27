@@ -7,6 +7,7 @@
   --muted: #94a3b8;
   --accent: #38bdf8;
   --accent-text: #0b1220;
+  --mark: #f59e0b;
 }
 
 * { box-sizing: border-box; }
@@ -48,7 +49,7 @@ button {
 }
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
-button.icon-btn { padding: 6px 10px; }
+button.icon-btn { padding: 4px 9px; line-height: 1.2; }
 
 input, select, textarea {
   font: inherit;
@@ -77,8 +78,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 
 main {
   display: grid;
-  grid-template-columns: 240px 1fr;
-  gap: 0;
+  grid-template-columns: 260px 1fr;
   min-height: calc(100vh - 53px);
 }
 
@@ -90,47 +90,117 @@ aside {
   position: sticky;
   top: 53px;
 }
-.aside-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
-.topics { display: flex; flex-direction: column; gap: 4px; }
+.aside-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.aside-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+
+.topics { display: flex; flex-direction: column; gap: 2px; }
+.tree-children { padding-left: 14px; display: flex; flex-direction: column; gap: 2px; }
+.topic-row { display: flex; align-items: center; gap: 2px; }
 .topic {
   text-align: left;
   background: transparent;
   border: 1px solid transparent;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 6px;
   font-size: 13px;
   overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
 }
 .topic:hover { background: var(--panel); border-color: transparent; }
 .topic.active { background: var(--panel-2); border-color: var(--accent); color: var(--accent); }
+.toggle {
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+.toggle:hover { color: var(--accent); border-color: transparent; }
+.toggle-spacer { width: 16px; flex: 0 0 16px; }
 
-.content { padding: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-
-.composer { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.composer-row { display: flex; gap: 8px; }
-.composer-row select { flex: 1; }
-.composer-row input { flex: 1; }
-.composer textarea { min-height: 110px; resize: vertical; }
-.composer-row button { flex: 1; }
+.content { padding: 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
 .entries-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.filter { display: flex; gap: 6px; align-items: center; }
-.filter input { width: auto; }
-.filter button { padding: 6px 10px; }
+.head-actions { display: flex; align-items: center; gap: 8px; }
 
-.entries { display: flex; flex-direction: column; gap: 6px; }
+.date-filter { position: relative; }
+.date-filter-btn { padding: 6px 10px; font-size: 13px; }
+
+.calendar {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 15;
+  width: 264px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, .55);
+}
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cal-title { font-size: 13px; font-weight: 600; }
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-day {
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12px;
+  position: relative;
+}
+.cal-day.empty { pointer-events: none; }
+.cal-day:hover { background: var(--panel-2); border-color: transparent; }
+.cal-day.has-notes { font-weight: 700; color: var(--text); }
+.cal-day.has-notes::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.cal-day.today { border-color: var(--border); }
+.cal-day.in-range { background: rgba(56, 189, 248, .18); }
+.cal-day.selected { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+.cal-day.selected::after { background: var(--accent-text); }
+.cal-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 8px; }
+.cal-selection { font-size: 11px; color: var(--muted); }
+.cal-foot button { padding: 4px 8px; font-size: 12px; }
+
+.entries { display: flex; flex-direction: column; gap: 8px; }
 .entry {
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   background: var(--panel);
   border: 1px solid var(--border);
   padding: 10px 12px;
+  border-radius: 10px;
 }
 .entry:hover { border-color: var(--accent); }
-.entry-time { font-size: 13px; font-weight: 600; color: var(--accent); }
-.entry-name { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.entry-time { font-size: 12px; font-weight: 600; color: var(--accent); }
+.entry-text {
+  font-size: 13px;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 
 .modal {
@@ -154,8 +224,12 @@ aside {
   padding: 16px;
   gap: 12px;
 }
+.composer-box { width: min(560px, 100%); }
+.composer-box label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.composer-box textarea { min-height: 140px; resize: vertical; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .modal-head h2 { color: var(--text); font-size: 16px; }
+.modal-path { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .modal-content {
   margin: 0;
   white-space: pre-wrap;
@@ -199,7 +273,5 @@ aside {
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
-  .topics { flex-direction: row; flex-wrap: wrap; }
-  .topic { border-color: var(--border); }
-  .composer-row { flex-wrap: wrap; }
+  .calendar { right: auto; left: 0; }
 }

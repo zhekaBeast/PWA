@@ -1,4 +1,5 @@
 const LS_KEY = 'gitnotebook-config';
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -7,8 +8,12 @@ const state = {
   tree: [],
   topics: [],
   currentTopic: '',
-  filterDate: '',
+  filterFrom: '',
+  filterTo: '',
+  calMonth: startOfMonth(new Date()),
+  collapsed: new Set(),
   currentNotePath: null,
+  contentCache: new Map(),
 };
 
 function loadCfg() {
@@ -33,9 +38,16 @@ function isConfigured() {
 
 function requireConfigured() {
   if (isConfigured()) return true;
-  toast('Сначала укажите репозиторий и токен в настройках');
+  toast('Сначала укажите владельца, репозиторий и токен в настройках');
   openSettings();
   return false;
+}
+
+function friendlyError(e) {
+  if (e.status === 401) return 'Неверный токен — проверьте его в настройках';
+  if (e.status === 403) return 'Нет доступа: проверьте права токена (Contents: Read and write)';
+  if (e.status === 404) return 'Репозиторий или ветка не найдены — проверьте владельца, имя репозитория и ветку';
+  return e.message;
 }
 
 async function api(path, opts = {}) {
@@ -46,15 +58,14 @@ async function api(path, opts = {}) {
       headers: { ...authHeaders(), ...(opts.headers || {}) },
     });
   } catch {
-    throw new Error('Нет связи с GitHub API (проверьте настройки и сеть)');
+    throw new Error('Нет связи с GitHub API (проверьте сеть)');
   }
   if (!res.ok) {
-    let msg = String(res.status);
-    try {
-      const j = await res.json();
-      if (j.message) msg += ` ${j.message}`;
-    } catch {}
-    throw new Error(msg);
+    let detail = '';
+    try { const j = await res.json(); detail = j.message || ''; } catch {}
+    const err = new Error(detail || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   return res.status === 204 ? null : res.json();
 }
@@ -92,6 +103,19 @@ function formatDate(iso) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function dateStr(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function startOfMonth(d) {
+  return new Date(d.getFullYear(), d.getMonth(), 1);
+}
+
+function parseDateRu(ds) {
+  const [y, m, d] = ds.split('-');
+  return `${d}.${m}.${y}`;
+}
+
 function toast(text) {
   const el = $('#toast');
   el.textContent = text;
@@ -111,7 +135,8 @@ async function loadTree() {
   let data;
   try {
     data = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
-  } catch {
+  } catch (e) {
+    if (e.status !== 404) throw e;
     const info = await api(repoPath());
     branch = info.default_branch;
     saveCfg({ ...state.cfg, branch });
@@ -124,17 +149,83 @@ async function loadTree() {
   renderEntries();
 }
 
+function buildTopicTree(paths) {
+  const root = { name: '', path: '', children: [] };
+  const map = new Map([['', root]]);
+  for (const p of paths) {
+    let parent = root;
+    let parentPath = '';
+    for (const part of p.split('/')) {
+      const cur = parentPath ? `${parentPath}/${part}` : part;
+      if (!map.has(cur)) {
+        const node = { name: part, path: cur, children: [] };
+        map.set(cur, node);
+        parent.children.push(node);
+      }
+      parent = map.get(cur);
+      parentPath = cur;
+    }
+  }
+  return root;
+}
+
 function renderTopics() {
   const box = $('#topics');
   box.innerHTML = '';
-  const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))];
-  for (const it of items) {
-    const btn = document.createElement('button');
-    btn.className = 'topic' + (it.path === state.currentTopic ? ' active' : '');
-    btn.textContent = it.label;
-    btn.onclick = () => selectTopic(it.path);
-    box.appendChild(btn);
+  const rootRow = document.createElement('div');
+  rootRow.className = 'topic-row';
+  const rootBtn = document.createElement('button');
+  rootBtn.className = 'topic' + (state.currentTopic === '' ? ' active' : '');
+  rootBtn.textContent = 'Корень';
+  rootBtn.onclick = () => selectTopic('');
+  rootRow.appendChild(rootBtn);
+  box.appendChild(rootRow);
+
+  const tree = buildTopicTree(state.topics);
+  for (const child of tree.children) box.appendChild(renderNode(child));
+}
+
+function renderNode(node) {
+  const wrap = document.createElement('div');
+  wrap.className = 'tree-node';
+  const row = document.createElement('div');
+  row.className = 'topic-row';
+
+  const label = document.createElement('button');
+  label.className = 'topic' + (state.currentTopic === node.path ? ' active' : '');
+  label.textContent = node.name;
+  label.title = node.path;
+  label.onclick = () => selectTopic(node.path);
+  row.appendChild(label);
+
+  const hasChildren = node.children.length > 0;
+  const collapsed = state.collapsed.has(node.path);
+  if (hasChildren) {
+    const toggle = document.createElement('button');
+    toggle.className = 'toggle';
+    toggle.textContent = collapsed ? '▸' : '▾';
+    toggle.title = collapsed ? 'Развернуть' : 'Свернуть';
+    toggle.onclick = (e) => {
+      e.stopPropagation();
+      if (collapsed) state.collapsed.delete(node.path);
+      else state.collapsed.add(node.path);
+      renderTopics();
+    };
+    row.appendChild(toggle);
+  } else {
+    const spacer = document.createElement('span');
+    spacer.className = 'toggle-spacer';
+    row.appendChild(spacer);
   }
+  wrap.appendChild(row);
+
+  if (hasChildren && !collapsed) {
+    const children = document.createElement('div');
+    children.className = 'tree-children';
+    for (const c of node.children) children.appendChild(renderNode(c));
+    wrap.appendChild(children);
+  }
+  return wrap;
 }
 
 function renderTopicSelect() {
@@ -152,6 +243,8 @@ function renderTopicSelect() {
 
 function selectTopic(path) {
   state.currentTopic = path;
+  state.filterFrom = '';
+  state.filterTo = '';
   $('#topicSelect').value = path;
   renderTopics();
   renderEntries();
@@ -166,40 +259,149 @@ function topicEntries() {
     .sort((a, b) => b.name.localeCompare(a.name));
 }
 
+function entryDate(name) {
+  const m = name.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+}
+
+function markedDates() {
+  const set = new Set();
+  for (const e of topicEntries()) {
+    const d = entryDate(e.name);
+    if (d) set.add(d);
+  }
+  return set;
+}
+
+function filteredEntries() {
+  const all = topicEntries();
+  if (!state.filterFrom) return all;
+  const from = state.filterFrom;
+  const to = state.filterTo || state.filterFrom;
+  return all.filter((e) => {
+    const d = entryDate(e.name);
+    return d && d >= from && d <= to;
+  });
+}
+
+async function fetchContent(path) {
+  if (state.contentCache.has(path)) return state.contentCache.get(path);
+  const data = await api(`${repoPath()}/contents/${encPath(path)}?ref=${encodeURIComponent(state.cfg.branch || 'main')}`);
+  const text = b64decode(data.content);
+  state.contentCache.set(path, text);
+  return text;
+}
+
 function renderEntries() {
   const list = $('#entries');
   list.innerHTML = '';
   $('#entriesTitle').textContent = state.currentTopic || 'Корень';
-  const entries = topicEntries().filter((e) => !state.filterDate || e.name.startsWith(state.filterDate));
+  updateDateFilterLabel();
+  renderCalendar();
+  const entries = filteredEntries();
   if (!entries.length) {
     list.innerHTML = '<div class="empty">Записей нет</div>';
     return;
   }
   for (const e of entries) {
-    const btn = document.createElement('button');
-    btn.className = 'entry';
-    const stamp = formatStamp(e.name);
-    btn.innerHTML = stamp
-      ? `<span class="entry-time">${stamp}</span><span class="entry-name">${escapeHtml(e.path)}</span>`
-      : `<span class="entry-time">${escapeHtml(e.name)}</span>`;
-    btn.onclick = () => openNote(e.path, e.name);
-    list.appendChild(btn);
+    const item = document.createElement('button');
+    item.className = 'entry';
+    const stamp = formatStamp(e.name) || e.name;
+    item.innerHTML = `<span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-text">…</span>`;
+    item.onclick = () => openNote(e.path, e.name);
+    list.appendChild(item);
+    const textEl = item.querySelector('.entry-text');
+    fetchContent(e.path)
+      .then((text) => { textEl.textContent = text; })
+      .catch(() => { textEl.textContent = '(не удалось загрузить)'; });
   }
+}
+
+function updateDateFilterLabel() {
+  const btn = $('#dateFilterBtn');
+  if (!state.filterFrom) {
+    btn.textContent = 'Все дни';
+  } else if (!state.filterTo || state.filterTo === state.filterFrom) {
+    btn.textContent = parseDateRu(state.filterFrom);
+  } else {
+    btn.textContent = `${parseDateRu(state.filterFrom)} – ${parseDateRu(state.filterTo)}`;
+  }
+}
+
+function renderCalendar() {
+  const days = $('#calDays');
+  const year = state.calMonth.getFullYear();
+  const month = state.calMonth.getMonth();
+  $('#calTitle').textContent = `${MONTHS[month]} ${year}`;
+  const firstDay = new Date(year, month, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const marked = markedDates();
+  const today = dateStr(new Date());
+  const from = state.filterFrom;
+  const to = state.filterTo || state.filterFrom;
+
+  days.innerHTML = '';
+  for (let i = 0; i < startOffset; i++) {
+    const el = document.createElement('span');
+    el.className = 'cal-day empty';
+    days.appendChild(el);
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ds = `${year}-${pad(month + 1)}-${pad(d)}`;
+    const btn = document.createElement('button');
+    btn.className = 'cal-day';
+    btn.textContent = String(d);
+    if (marked.has(ds)) btn.classList.add('has-notes');
+    if (ds === today) btn.classList.add('today');
+    if (from && ds >= from && ds <= to) btn.classList.add('in-range');
+    if (from && (ds === state.filterFrom || ds === state.filterTo)) btn.classList.add('selected');
+    btn.onclick = () => onDayClick(ds);
+    days.appendChild(btn);
+  }
+  updateSelectionLabel();
+}
+
+function updateSelectionLabel() {
+  const el = $('#calSelection');
+  if (!state.filterFrom) el.textContent = 'День не выбран';
+  else if (!state.filterTo || state.filterTo === state.filterFrom) el.textContent = parseDateRu(state.filterFrom);
+  else el.textContent = `${parseDateRu(state.filterFrom)} – ${parseDateRu(state.filterTo)}`;
+}
+
+function onDayClick(ds) {
+  if (!state.filterFrom || state.filterTo) {
+    state.filterFrom = ds;
+    state.filterTo = '';
+  } else if (ds < state.filterFrom) {
+    state.filterTo = state.filterFrom;
+    state.filterFrom = ds;
+  } else {
+    state.filterTo = ds;
+  }
+  renderEntries();
+}
+
+function toggleCalendar(show) {
+  const cal = $('#calendar');
+  const willShow = show ?? cal.classList.contains('hidden');
+  cal.classList.toggle('hidden', !willShow);
+  if (willShow) renderCalendar();
 }
 
 async function openNote(path, name) {
   if (!requireConfigured()) return;
   try {
-    const data = await api(`${repoPath()}/contents/${encPath(path)}?ref=${encodeURIComponent(state.cfg.branch || 'main')}`);
-    const text = b64decode(data.content);
+    const text = await fetchContent(path);
     state.currentNotePath = path;
     $('#modalTitle').textContent = formatStamp(name) || name;
+    $('#modalPath').textContent = path;
     $('#modalContent').textContent = text;
     $('#historyList').classList.add('hidden');
     $('#historyList').innerHTML = '';
     $('#modal').classList.remove('hidden');
   } catch (e) {
-    toast('Ошибка: ' + e.message);
+    toast('Ошибка: ' + friendlyError(e));
   }
 }
 
@@ -212,15 +414,28 @@ async function loadHistory(path, target) {
       : '<div class="empty">Нет истории</div>';
     target.classList.remove('hidden');
   } catch (e) {
-    toast('Ошибка: ' + e.message);
+    toast('Ошибка: ' + friendlyError(e));
   }
+}
+
+function openComposer(focusNewTopic = false) {
+  if (!requireConfigured()) return;
+  renderTopicSelect();
+  $('#topicSelect').value = state.currentTopic;
+  $('#composer').classList.remove('hidden');
+  if (focusNewTopic) $('#newTopic').focus();
+  else $('#noteText').focus();
+}
+
+function closeComposer() {
+  $('#composer').classList.add('hidden');
 }
 
 async function sendNote() {
   if (!requireConfigured()) return;
   const text = $('#noteText').value.trim();
   if (!text) { toast('Введите текст'); return; }
-  const topic = ($('#newTopic').value.trim() || state.currentTopic).replace(/^\/+|\/+$/g, '');
+  const topic = ($('#newTopic').value.trim() || $('#topicSelect').value).replace(/^\/+|\/+$/g, '');
   const now = new Date();
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
   const path = (topic ? topic + '/' : '') + stamp + '.md';
@@ -237,11 +452,12 @@ async function sendNote() {
     });
     $('#noteText').value = '';
     $('#newTopic').value = '';
+    closeComposer();
     await loadTree();
     selectTopic(topic);
     toast('Запись отправлена');
   } catch (e) {
-    toast('Ошибка: ' + e.message);
+    toast('Ошибка: ' + friendlyError(e));
   } finally {
     btn.disabled = false;
   }
@@ -278,27 +494,49 @@ function init() {
       $('#settingsPanel').classList.add('hidden');
       toast('Настройки сохранены');
     } catch (e) {
-      toast('Ошибка: ' + e.message);
+      toast('Ошибка: ' + friendlyError(e));
     }
   };
 
-  $('#topicSelect').onchange = (e) => selectTopic(e.target.value);
+  $('#newNoteBtn').onclick = () => openComposer(false);
+  $('#newNoteFromTopics').onclick = () => openComposer(true);
+  $('#composerClose').onclick = closeComposer;
+  $('#composerCancel').onclick = closeComposer;
+  $('#composer').onclick = (e) => { if (e.target.id === 'composer') closeComposer(); };
   $('#sendBtn').onclick = sendNote;
   $('#noteText').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendNote();
   });
 
-  $('#filterDate').onchange = (e) => { state.filterDate = e.target.value; renderEntries(); };
-  $('#clearFilter').onclick = () => { state.filterDate = ''; $('#filterDate').value = ''; renderEntries(); };
+  $('#dateFilterBtn').onclick = (e) => {
+    e.stopPropagation();
+    toggleCalendar();
+  };
+  $('#calendar').onclick = (e) => e.stopPropagation();
+  document.addEventListener('click', () => toggleCalendar(false));
+  $('#calPrev').onclick = () => {
+    state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() - 1, 1);
+    renderCalendar();
+  };
+  $('#calNext').onclick = () => {
+    state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() + 1, 1);
+    renderCalendar();
+  };
+  $('#calReset').onclick = () => {
+    state.filterFrom = '';
+    state.filterTo = '';
+    renderEntries();
+  };
 
   $('#modalClose').onclick = () => $('#modal').classList.add('hidden');
   $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); };
   $('#historyBtn').onclick = () => loadHistory(state.currentNotePath, $('#historyList'));
 
-  if (state.cfg.owner && state.cfg.repo) {
-    loadTree().catch((e) => toast('Ошибка: ' + e.message));
+  if (state.cfg.owner && state.cfg.repo && state.cfg.token) {
+    loadTree().catch((e) => toast('Ошибка: ' + friendlyError(e)));
   } else {
     openSettings();
+    toast('Укажите владельца, репозиторий и токен');
   }
 }
 
