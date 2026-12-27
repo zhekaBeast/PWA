@@ -27,11 +27,27 @@ function authHeaders() {
   return h;
 }
 
+function isConfigured() {
+  return Boolean(state.cfg.owner && state.cfg.repo && state.cfg.token);
+}
+
+function requireConfigured() {
+  if (isConfigured()) return true;
+  toast('Сначала укажите репозиторий и токен в настройках');
+  openSettings();
+  return false;
+}
+
 async function api(path, opts = {}) {
-  const res = await fetch(`https://api.github.com${path}`, {
-    ...opts,
-    headers: { ...authHeaders(), ...(opts.headers || {}) },
-  });
+  let res;
+  try {
+    res = await fetch(`https://api.github.com${path}`, {
+      ...opts,
+      headers: { ...authHeaders(), ...(opts.headers || {}) },
+    });
+  } catch {
+    throw new Error('Нет связи с GitHub API (проверьте настройки и сеть)');
+  }
   if (!res.ok) {
     let msg = String(res.status);
     try {
@@ -172,6 +188,7 @@ function renderEntries() {
 }
 
 async function openNote(path, name) {
+  if (!requireConfigured()) return;
   try {
     const data = await api(`${repoPath()}/contents/${encPath(path)}?ref=${encodeURIComponent(state.cfg.branch || 'main')}`);
     const text = b64decode(data.content);
@@ -187,6 +204,7 @@ async function openNote(path, name) {
 }
 
 async function loadHistory(path, target) {
+  if (!requireConfigured()) return;
   try {
     const commits = await api(`${repoPath()}/commits?path=${encodeURIComponent(path)}&per_page=30`);
     target.innerHTML = commits.length
@@ -199,6 +217,7 @@ async function loadHistory(path, target) {
 }
 
 async function sendNote() {
+  if (!requireConfigured()) return;
   const text = $('#noteText').value.trim();
   if (!text) { toast('Введите текст'); return; }
   const topic = ($('#newTopic').value.trim() || state.currentTopic).replace(/^\/+|\/+$/g, '');
@@ -243,15 +262,20 @@ function init() {
   $('#settingsBtn').onclick = openSettings;
   $('#closeSettings').onclick = () => $('#settingsPanel').classList.add('hidden');
   $('#saveCfg').onclick = async () => {
-    saveCfg({
+    const cfg = {
       owner: $('#cfgOwner').value.trim(),
       repo: $('#cfgRepo').value.trim(),
       branch: $('#cfgBranch').value.trim() || 'main',
       token: $('#cfgToken').value.trim(),
-    });
-    $('#settingsPanel').classList.add('hidden');
+    };
+    if (!cfg.owner || !cfg.repo || !cfg.token) {
+      toast('Заполните владельца, репозиторий и токен');
+      return;
+    }
+    saveCfg(cfg);
     try {
       await loadTree();
+      $('#settingsPanel').classList.add('hidden');
       toast('Настройки сохранены');
     } catch (e) {
       toast('Ошибка: ' + e.message);
