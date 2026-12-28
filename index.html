@@ -32,8 +32,12 @@
   <main>
     <aside>
       <div class="aside-head">
-        <span class="aside-title">Темы</span>
-        <button id="newNoteFromTopics" class="icon-btn" title="Новая запись">+</button>
+        <div class="tabs" id="tabs">
+          <button class="tab active" data-tab="topics">Темы</button>
+          <button class="tab" data-tab="recent">Недавние</button>
+          <button class="tab" data-tab="favorites">Избранные</button>
+        </div>
+        <button id="newTopicBtn" class="icon-btn" title="Новая тема">+</button>
       </div>
       <div id="topics" class="topics"></div>
     </aside>
@@ -42,6 +46,7 @@
       <div class="entries-head">
         <h2 id="entriesTitle">Корень</h2>
         <div class="head-actions">
+          <button id="favBtn" class="icon-btn star" title="В избранное">☆</button>
           <button id="newNoteBtn" class="icon-btn" title="Новая запись">+</button>
           <div class="date-filter">
             <button id="dateFilterBtn" class="date-filter-btn">Все дни</button>
@@ -61,6 +66,7 @@
               </div>
             </div>
           </div>
+          <button id="deleteTopicBtn" class="icon-btn danger" title="Удалить тему">✕</button>
         </div>
       </div>
       <div id="entries" class="entries"></div>
@@ -74,11 +80,25 @@
         <button id="composerClose" class="icon-btn">✕</button>
       </div>
       <label>Тема<select id="topicSelect"></select></label>
-      <label>Новая тема (если нужно, путь через /)<input id="newTopic" placeholder="работа/проект"></label>
       <textarea id="noteText" placeholder="Текст записи… (Ctrl+Enter — отправить)"></textarea>
       <div class="modal-actions">
         <button id="sendBtn" class="primary">Отправить в облако</button>
         <button id="composerCancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="topicModal" class="modal hidden">
+    <div class="modal-box composer-box">
+      <div class="modal-head">
+        <h2>Новая тема</h2>
+        <button id="topicClose" class="icon-btn">✕</button>
+      </div>
+      <label>Родительская тема<select id="topicParent"></select></label>
+      <label>Название темы<input id="topicName" placeholder="например, работа"></label>
+      <div class="modal-actions">
+        <button id="createTopicBtn" class="primary">Создать</button>
+        <button id="topicCancel">Отмена</button>
       </div>
     </div>
   </div>
@@ -93,8 +113,22 @@
       <pre id="modalContent" class="modal-content"></pre>
       <div class="modal-actions">
         <button id="historyBtn">История изменений</button>
+        <button id="deleteNoteBtn" class="danger">✕ Удалить запись</button>
       </div>
       <div id="historyList" class="history hidden"></div>
+    </div>
+  </div>
+
+  <div id="confirmModal" class="modal hidden">
+    <div class="modal-box confirm-box">
+      <div class="modal-head">
+        <h2>Подтверждение</h2>
+      </div>
+      <p id="confirmText" class="confirm-text"></p>
+      <div class="modal-actions">
+        <button id="confirmYes" class="danger">Удалить</button>
+        <button id="confirmNo">Отмена</button>
+      </div>
     </div>
   </div>
 

@@ -1,4 +1,6 @@
 const LS_KEY = 'gitnotebook-config';
+const FAV_KEY_PREFIX = 'gitnotebook-favorites';
+const ALL = '__all__';
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 
 const $ = (sel) => document.querySelector(sel);
@@ -12,6 +14,8 @@ const state = {
   filterTo: '',
   calMonth: startOfMonth(new Date()),
   collapsed: new Set(),
+  tab: 'topics',
+  favorites: new Set(),
   currentNotePath: null,
   contentCache: new Map(),
 };
@@ -20,10 +24,23 @@ function loadCfg() {
   try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch { return {}; }
 }
 
+function favKey() {
+  return `${FAV_KEY_PREFIX}:${state.cfg.owner}/${state.cfg.repo}`;
+}
+
+function loadFavorites() {
+  try { return new Set(JSON.parse(localStorage.getItem(favKey()) || '[]')); } catch { return new Set(); }
+}
+
+function saveFavorites() {
+  localStorage.setItem(favKey(), JSON.stringify([...state.favorites]));
+}
+
 function saveCfg(cfg) {
   state.cfg = cfg;
   localStorage.setItem(LS_KEY, JSON.stringify(cfg));
   $('#repoLabel').textContent = cfg.owner && cfg.repo ? `${cfg.owner}/${cfg.repo}` : '';
+  state.favorites = loadFavorites();
 }
 
 function authHeaders() {
@@ -103,6 +120,12 @@ function formatDate(iso) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function formatStampTs(ts) {
+  const [datePart, timePart] = ts.split(' ');
+  const [y, m, d] = datePart.split('-');
+  return `${d}.${m}.${y} ${timePart.slice(0, 5)}`;
+}
+
 function dateStr(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
@@ -145,7 +168,7 @@ async function loadTree() {
   state.tree = data.tree || [];
   state.topics = state.tree.filter((t) => t.type === 'tree').map((t) => t.path).sort();
   renderTopics();
-  renderTopicSelect();
+  fillTopicSelect($('#topicSelect'), state.currentTopic === ALL ? '' : state.currentTopic);
   renderEntries();
 }
 
@@ -169,20 +192,44 @@ function buildTopicTree(paths) {
   return root;
 }
 
+function latestByTopic() {
+  const map = new Map();
+  for (const t of state.tree) {
+    if (t.type !== 'blob' || !t.path.endsWith('.md')) continue;
+    const name = t.path.split('/').pop();
+    const m = name.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+    if (!m) continue;
+    const ts = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
+    let p = t.path.includes('/') ? t.path.slice(0, t.path.lastIndexOf('/')) : '';
+    for (;;) {
+      if (!map.has(p) || map.get(p) < ts) map.set(p, ts);
+      if (!p) break;
+      p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+    }
+  }
+  return map;
+}
+
 function renderTopics() {
   const box = $('#topics');
   box.innerHTML = '';
-  const rootRow = document.createElement('div');
-  rootRow.className = 'topic-row';
-  const rootBtn = document.createElement('button');
-  rootBtn.className = 'topic' + (state.currentTopic === '' ? ' active' : '');
-  rootBtn.textContent = 'Корень';
-  rootBtn.onclick = () => selectTopic('');
-  rootRow.appendChild(rootBtn);
-  box.appendChild(rootRow);
+  if (state.tab === 'topics') {
+    const allRow = document.createElement('div');
+    allRow.className = 'topic-row';
+    const allBtn = document.createElement('button');
+    allBtn.className = 'topic' + (state.currentTopic === ALL ? ' active' : '');
+    allBtn.textContent = 'Все';
+    allBtn.onclick = () => selectTopic(ALL);
+    allRow.appendChild(allBtn);
+    box.appendChild(allRow);
 
-  const tree = buildTopicTree(state.topics);
-  for (const child of tree.children) box.appendChild(renderNode(child));
+    const tree = buildTopicTree(state.topics);
+    box.appendChild(renderNode({ name: 'Корень', path: '', children: tree.children }));
+  } else if (state.tab === 'recent') {
+    renderRecent(box);
+  } else {
+    renderFavorites(box);
+  }
 }
 
 function renderNode(node) {
@@ -194,7 +241,7 @@ function renderNode(node) {
   const label = document.createElement('button');
   label.className = 'topic' + (state.currentTopic === node.path ? ' active' : '');
   label.textContent = node.name;
-  label.title = node.path;
+  label.title = node.path || 'Корень';
   label.onclick = () => selectTopic(node.path);
   row.appendChild(label);
 
@@ -228,8 +275,55 @@ function renderNode(node) {
   return wrap;
 }
 
-function renderTopicSelect() {
-  const sel = $('#topicSelect');
+function renderRecent(box) {
+  const latest = latestByTopic();
+  const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))]
+    .filter((it) => latest.has(it.path) || it.path !== '')
+    .sort((a, b) => {
+      const la = latest.get(a.path) || '';
+      const lb = latest.get(b.path) || '';
+      if (la && lb) return lb.localeCompare(la);
+      if (la) return -1;
+      if (lb) return 1;
+      return a.label.localeCompare(b.label);
+    });
+  if (!items.length) {
+    box.innerHTML = '<div class="empty">Тем нет</div>';
+    return;
+  }
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'topic-row';
+    const btn = document.createElement('button');
+    btn.className = 'topic' + (state.currentTopic === it.path ? ' active' : '');
+    const ts = latest.get(it.path);
+    btn.innerHTML = `<span>${escapeHtml(it.label)}</span><span class="topic-meta">${ts ? escapeHtml(formatStampTs(ts)) : 'нет записей'}</span>`;
+    btn.onclick = () => selectTopic(it.path);
+    row.appendChild(btn);
+    box.appendChild(row);
+  }
+}
+
+function renderFavorites(box) {
+  const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))]
+    .filter((it) => state.favorites.has(it.path));
+  if (!items.length) {
+    box.innerHTML = '<div class="empty">Избранных тем нет</div>';
+    return;
+  }
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'topic-row';
+    const btn = document.createElement('button');
+    btn.className = 'topic' + (state.currentTopic === it.path ? ' active' : '');
+    btn.textContent = it.label;
+    btn.onclick = () => selectTopic(it.path);
+    row.appendChild(btn);
+    box.appendChild(row);
+  }
+}
+
+function fillTopicSelect(sel, selected) {
   sel.innerHTML = '';
   const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))];
   for (const it of items) {
@@ -238,19 +332,24 @@ function renderTopicSelect() {
     opt.textContent = it.label;
     sel.appendChild(opt);
   }
-  sel.value = state.currentTopic;
+  sel.value = items.some((it) => it.path === selected) ? selected : '';
 }
 
 function selectTopic(path) {
   state.currentTopic = path;
   state.filterFrom = '';
   state.filterTo = '';
-  $('#topicSelect').value = path;
   renderTopics();
   renderEntries();
 }
 
 function topicEntries() {
+  if (state.currentTopic === ALL) {
+    return state.tree
+      .filter((t) => t.type === 'blob' && t.path.endsWith('.md'))
+      .map((t) => ({ path: t.path, name: t.path.split('/').pop() }))
+      .sort((a, b) => b.name.localeCompare(a.name) || b.path.localeCompare(a.path));
+  }
   const prefix = state.currentTopic ? state.currentTopic + '/' : '';
   return state.tree
     .filter((t) => t.type === 'blob' && t.path.endsWith('.md') && t.path.startsWith(prefix))
@@ -292,11 +391,24 @@ async function fetchContent(path) {
   return text;
 }
 
+function updateHeadButtons() {
+  const star = $('#favBtn');
+  const delTopic = $('#deleteTopicBtn');
+  const isAll = state.currentTopic === ALL;
+  star.classList.toggle('hidden', isAll);
+  delTopic.classList.toggle('hidden', isAll || state.currentTopic === '');
+  const fav = state.favorites.has(state.currentTopic);
+  star.textContent = fav ? '★' : '☆';
+  star.classList.toggle('active', fav);
+  star.title = fav ? 'Убрать из избранных' : 'В избранное';
+}
+
 function renderEntries() {
   const list = $('#entries');
   list.innerHTML = '';
-  $('#entriesTitle').textContent = state.currentTopic || 'Корень';
+  $('#entriesTitle').textContent = state.currentTopic === ALL ? 'Все' : (state.currentTopic || 'Корень');
   updateDateFilterLabel();
+  updateHeadButtons();
   renderCalendar();
   const entries = filteredEntries();
   if (!entries.length) {
@@ -418,24 +530,157 @@ async function loadHistory(path, target) {
   }
 }
 
-function openComposer(focusNewTopic = false) {
+function toggleFavorite() {
+  const t = state.currentTopic;
+  if (t === ALL) return;
+  if (state.favorites.has(t)) state.favorites.delete(t);
+  else state.favorites.add(t);
+  saveFavorites();
+  updateHeadButtons();
+  if (state.tab === 'favorites') renderTopics();
+}
+
+async function deletePaths(paths, message) {
+  const branch = state.cfg.branch || 'main';
+  const ref = await api(`${repoPath()}/git/ref/heads/${encodeURIComponent(branch)}`);
+  const parentSha = ref.object.sha;
+  const commit = await api(`${repoPath()}/git/commits/${parentSha}`);
+  const tree = await api(`${repoPath()}/git/trees`, {
+    method: 'POST',
+    body: JSON.stringify({
+      base_tree: commit.tree.sha,
+      tree: paths.map((p) => ({ path: p, mode: '100644', type: 'blob', sha: null })),
+    }),
+  });
+  const newCommit = await api(`${repoPath()}/git/commits`, {
+    method: 'POST',
+    body: JSON.stringify({ message, tree: tree.sha, parents: [parentSha] }),
+  });
+  await api(`${repoPath()}/git/refs/heads/${encodeURIComponent(branch)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ sha: newCommit.sha }),
+  });
+}
+
+async function deleteCurrentTopic() {
   if (!requireConfigured()) return;
-  renderTopicSelect();
-  $('#topicSelect').value = state.currentTopic;
+  const t = state.currentTopic;
+  if (t === ALL || t === '') return;
+  const blobs = state.tree
+    .filter((x) => x.type === 'blob' && (x.path === t || x.path.startsWith(t + '/')))
+    .map((x) => x.path);
+  if (!blobs.length) {
+    toast('В теме нет файлов для удаления');
+    return;
+  }
+  const ok = await confirmDialog(`Удалить тему «${t}» и все её записи (${blobs.length})?`);
+  if (!ok) return;
+  try {
+    await deletePaths(blobs, `Удалить тему «${t}»`);
+    state.favorites.delete(t);
+    saveFavorites();
+    blobs.forEach((p) => state.contentCache.delete(p));
+    await loadTree();
+    selectTopic('');
+    toast('Тема удалена');
+  } catch (e) {
+    toast('Ошибка: ' + friendlyError(e));
+  }
+}
+
+async function deleteCurrentNote() {
+  if (!requireConfigured()) return;
+  const path = state.currentNotePath;
+  if (!path) return;
+  const ok = await confirmDialog(`Удалить запись «${path.split('/').pop()}»?`);
+  if (!ok) return;
+  try {
+    await deletePaths([path], `Удалить запись ${path}`);
+    state.contentCache.delete(path);
+    $('#modal').classList.add('hidden');
+    await loadTree();
+    toast('Запись удалена');
+  } catch (e) {
+    toast('Ошибка: ' + friendlyError(e));
+  }
+}
+
+let confirmResolve = null;
+
+function confirmDialog(text) {
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+    $('#confirmText').textContent = text;
+    $('#confirmModal').classList.remove('hidden');
+  });
+}
+
+function closeConfirm(result) {
+  $('#confirmModal').classList.add('hidden');
+  if (confirmResolve) {
+    const resolve = confirmResolve;
+    confirmResolve = null;
+    resolve(result);
+  }
+}
+
+function openComposer() {
+  if (!requireConfigured()) return;
+  fillTopicSelect($('#topicSelect'), state.currentTopic === ALL ? '' : state.currentTopic);
   $('#composer').classList.remove('hidden');
-  if (focusNewTopic) $('#newTopic').focus();
-  else $('#noteText').focus();
+  $('#noteText').focus();
 }
 
 function closeComposer() {
   $('#composer').classList.add('hidden');
 }
 
+function openTopicModal() {
+  if (!requireConfigured()) return;
+  fillTopicSelect($('#topicParent'), state.currentTopic === ALL ? '' : state.currentTopic);
+  $('#topicModal').classList.remove('hidden');
+  $('#topicName').focus();
+}
+
+function closeTopicModal() {
+  $('#topicModal').classList.add('hidden');
+}
+
+async function createTopic() {
+  if (!requireConfigured()) return;
+  const parent = $('#topicParent').value;
+  const name = $('#topicName').value.trim().replace(/^\/+|\/+$/g, '');
+  if (!name) { toast('Введите название темы'); return; }
+  const path = parent ? `${parent}/${name}` : name;
+  if (state.topics.includes(path)) { toast('Такая тема уже есть'); return; }
+  const btn = $('#createTopicBtn');
+  btn.disabled = true;
+  try {
+    await api(`${repoPath()}/contents/${encPath(path + '/.gitkeep')}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        message: `Создать тему «${path}»`,
+        content: b64encode(''),
+        branch: state.cfg.branch || 'main',
+      }),
+    });
+    $('#topicName').value = '';
+    closeTopicModal();
+    await loadTree();
+    selectTopic(path);
+    toast('Тема создана');
+  } catch (e) {
+    toast('Ошибка: ' + friendlyError(e));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function sendNote() {
   if (!requireConfigured()) return;
   const text = $('#noteText').value.trim();
   if (!text) { toast('Введите текст'); return; }
-  const topic = ($('#newTopic').value.trim() || $('#topicSelect').value).replace(/^\/+|\/+$/g, '');
+  const topic = $('#topicSelect').value.replace(/^\/+|\/+$/g, '');
   const now = new Date();
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
   const path = (topic ? topic + '/' : '') + stamp + '.md';
@@ -451,7 +696,6 @@ async function sendNote() {
       }),
     });
     $('#noteText').value = '';
-    $('#newTopic').value = '';
     closeComposer();
     await loadTree();
     selectTopic(topic);
@@ -498,8 +742,21 @@ function init() {
     }
   };
 
-  $('#newNoteBtn').onclick = () => openComposer(false);
-  $('#newNoteFromTopics').onclick = () => openComposer(true);
+  $('#tabs').onclick = (e) => {
+    const btn = e.target.closest('.tab');
+    if (!btn) return;
+    state.tab = btn.dataset.tab;
+    document.querySelectorAll('#tabs .tab').forEach((t) => t.classList.toggle('active', t === btn));
+    renderTopics();
+  };
+
+  $('#newTopicBtn').onclick = openTopicModal;
+  $('#topicClose').onclick = closeTopicModal;
+  $('#topicCancel').onclick = closeTopicModal;
+  $('#topicModal').onclick = (e) => { if (e.target.id === 'topicModal') closeTopicModal(); };
+  $('#createTopicBtn').onclick = createTopic;
+
+  $('#newNoteBtn').onclick = openComposer;
   $('#composerClose').onclick = closeComposer;
   $('#composerCancel').onclick = closeComposer;
   $('#composer').onclick = (e) => { if (e.target.id === 'composer') closeComposer(); };
@@ -507,6 +764,9 @@ function init() {
   $('#noteText').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendNote();
   });
+
+  $('#favBtn').onclick = toggleFavorite;
+  $('#deleteTopicBtn').onclick = deleteCurrentTopic;
 
   $('#dateFilterBtn').onclick = (e) => {
     e.stopPropagation();
@@ -531,6 +791,11 @@ function init() {
   $('#modalClose').onclick = () => $('#modal').classList.add('hidden');
   $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); };
   $('#historyBtn').onclick = () => loadHistory(state.currentNotePath, $('#historyList'));
+  $('#deleteNoteBtn').onclick = deleteCurrentNote;
+
+  $('#confirmYes').onclick = () => closeConfirm(true);
+  $('#confirmNo').onclick = () => closeConfirm(false);
+  $('#confirmModal').onclick = (e) => { if (e.target.id === 'confirmModal') closeConfirm(false); };
 
   if (state.cfg.owner && state.cfg.repo && state.cfg.token) {
     loadTree().catch((e) => toast('Ошибка: ' + friendlyError(e)));
