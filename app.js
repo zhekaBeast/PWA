@@ -541,13 +541,36 @@ function toggleFavorite() {
   if (state.tab === 'favorites') renderTopics();
 }
 
+let mutationQueue = Promise.resolve();
+
+function queueMutation(fn) {
+  const p = mutationQueue.then(fn, fn);
+  mutationQueue = p.catch(() => {});
+  return p;
+}
+
 async function deleteFiles(files, message) {
   const branch = state.cfg.branch || 'main';
   for (const f of files) {
-    await api(`${repoPath()}/contents/${encPath(f.path)}`, {
-      method: 'DELETE',
-      body: JSON.stringify({ message, sha: f.sha, branch }),
-    });
+    let sha = f.sha;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await api(`${repoPath()}/contents/${encPath(f.path)}`, {
+          method: 'DELETE',
+          body: JSON.stringify({ message, sha, branch }),
+        });
+        break;
+      } catch (e) {
+        if ((e.status === 404 || e.status === 409 || e.status === 422) && attempt < 2) {
+          const tree = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+          const node = (tree.tree || []).find((t) => t.type === 'blob' && t.path === f.path);
+          if (!node) break;
+          sha = node.sha;
+          continue;
+        }
+        throw e;
+      }
+    }
   }
 }
 
@@ -581,13 +604,13 @@ async function deleteCurrentTopic() {
   paths.forEach((p) => state.contentCache.delete(p));
   selectTopic('');
   toast('Тема удалена');
-  try {
+  queueMutation(async () => {
     await deleteFiles(files, `Удалить тему «${t}»`);
-    loadTree().catch(() => {});
-  } catch (e) {
+    await loadTree();
+  }).catch((e) => {
     toast('Ошибка: ' + friendlyError(e));
     loadTree().catch(() => {});
-  }
+  });
 }
 
 async function deleteCurrentNote() {
@@ -605,13 +628,13 @@ async function deleteCurrentNote() {
   renderTopics();
   renderEntries();
   toast('Запись удалена');
-  try {
+  queueMutation(async () => {
     await deleteFiles([{ path, sha: node.sha }], `Удалить запись ${path}`);
-    loadTree().catch(() => {});
-  } catch (e) {
+    await loadTree();
+  }).catch((e) => {
     toast('Ошибка: ' + friendlyError(e));
     loadTree().catch(() => {});
-  }
+  });
 }
 
 let confirmResolve = null;
