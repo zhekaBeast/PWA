@@ -295,9 +295,9 @@ function renderRecent(box) {
     const row = document.createElement('div');
     row.className = 'topic-row';
     const btn = document.createElement('button');
-    btn.className = 'topic' + (state.currentTopic === it.path ? ' active' : '');
+    btn.className = 'topic recent' + (state.currentTopic === it.path ? ' active' : '');
     const ts = latest.get(it.path);
-    btn.innerHTML = `<span>${escapeHtml(it.label)}</span><span class="topic-meta">${ts ? escapeHtml(formatStampTs(ts)) : 'нет записей'}</span>`;
+    btn.innerHTML = `<span class="topic-label">${escapeHtml(it.label)}</span><span class="topic-meta">${ts ? escapeHtml(formatStampTs(ts)) : 'нет записей'}</span>`;
     btn.onclick = () => selectTopic(it.path);
     row.appendChild(btn);
     box.appendChild(row);
@@ -419,7 +419,8 @@ function renderEntries() {
     const item = document.createElement('button');
     item.className = 'entry';
     const stamp = formatStamp(e.name) || e.name;
-    item.innerHTML = `<span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-text">…</span>`;
+    const dir = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '';
+    item.innerHTML = `<span class="entry-head"><span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-topic">${escapeHtml(dir || 'Корень')}</span></span><span class="entry-text">…</span>`;
     item.onclick = () => openNote(e.path, e.name);
     list.appendChild(item);
     const textEl = item.querySelector('.entry-text');
@@ -540,51 +541,52 @@ function toggleFavorite() {
   if (state.tab === 'favorites') renderTopics();
 }
 
-async function deletePaths(paths, message) {
+async function deleteFiles(files, message) {
   const branch = state.cfg.branch || 'main';
-  const ref = await api(`${repoPath()}/git/ref/heads/${encodeURIComponent(branch)}`);
-  const parentSha = ref.object.sha;
-  const commit = await api(`${repoPath()}/git/commits/${parentSha}`);
-  const tree = await api(`${repoPath()}/git/trees`, {
-    method: 'POST',
-    body: JSON.stringify({
-      base_tree: commit.tree.sha,
-      tree: paths.map((p) => ({ path: p, mode: '100644', type: 'blob', sha: null })),
-    }),
+  for (const f of files) {
+    await api(`${repoPath()}/contents/${encPath(f.path)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ message, sha: f.sha, branch }),
+    });
+  }
+}
+
+function removeFromTree(paths, topicPath) {
+  const set = new Set(paths);
+  state.tree = state.tree.filter((t) => {
+    if (t.type === 'blob') return !set.has(t.path);
+    if (topicPath && (t.path === topicPath || t.path.startsWith(topicPath + '/'))) return false;
+    return true;
   });
-  const newCommit = await api(`${repoPath()}/git/commits`, {
-    method: 'POST',
-    body: JSON.stringify({ message, tree: tree.sha, parents: [parentSha] }),
-  });
-  await api(`${repoPath()}/git/refs/heads/${encodeURIComponent(branch)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ sha: newCommit.sha }),
-  });
+  state.topics = state.tree.filter((t) => t.type === 'tree').map((t) => t.path).sort();
 }
 
 async function deleteCurrentTopic() {
   if (!requireConfigured()) return;
   const t = state.currentTopic;
   if (t === ALL || t === '') return;
-  const blobs = state.tree
+  const files = state.tree
     .filter((x) => x.type === 'blob' && (x.path === t || x.path.startsWith(t + '/')))
-    .map((x) => x.path);
-  if (!blobs.length) {
+    .map((x) => ({ path: x.path, sha: x.sha }));
+  if (!files.length) {
     toast('В теме нет файлов для удаления');
     return;
   }
-  const ok = await confirmDialog(`Удалить тему «${t}» и все её записи (${blobs.length})?`);
+  const ok = await confirmDialog(`Удалить тему «${t}» и все её записи (${files.length})?`);
   if (!ok) return;
+  const paths = files.map((f) => f.path);
+  removeFromTree(paths, t);
+  state.favorites.delete(t);
+  saveFavorites();
+  paths.forEach((p) => state.contentCache.delete(p));
+  selectTopic('');
+  toast('Тема удалена');
   try {
-    await deletePaths(blobs, `Удалить тему «${t}»`);
-    state.favorites.delete(t);
-    saveFavorites();
-    blobs.forEach((p) => state.contentCache.delete(p));
-    await loadTree();
-    selectTopic('');
-    toast('Тема удалена');
+    await deleteFiles(files, `Удалить тему «${t}»`);
+    loadTree().catch(() => {});
   } catch (e) {
     toast('Ошибка: ' + friendlyError(e));
+    loadTree().catch(() => {});
   }
 }
 
@@ -592,16 +594,23 @@ async function deleteCurrentNote() {
   if (!requireConfigured()) return;
   const path = state.currentNotePath;
   if (!path) return;
+  const node = state.tree.find((t) => t.type === 'blob' && t.path === path);
+  if (!node) { toast('Файл не найден'); return; }
   const ok = await confirmDialog(`Удалить запись «${path.split('/').pop()}»?`);
   if (!ok) return;
+  $('#modal').classList.add('hidden');
+  state.currentNotePath = null;
+  state.contentCache.delete(path);
+  removeFromTree([path]);
+  renderTopics();
+  renderEntries();
+  toast('Запись удалена');
   try {
-    await deletePaths([path], `Удалить запись ${path}`);
-    state.contentCache.delete(path);
-    $('#modal').classList.add('hidden');
-    await loadTree();
-    toast('Запись удалена');
+    await deleteFiles([{ path, sha: node.sha }], `Удалить запись ${path}`);
+    loadTree().catch(() => {});
   } catch (e) {
     toast('Ошибка: ' + friendlyError(e));
+    loadTree().catch(() => {});
   }
 }
 
