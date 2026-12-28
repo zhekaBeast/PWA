@@ -1,3 +1,4 @@
+const APP_VERSION = '1.0.0';
 const LS_KEY = 'gitnotebook-config';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
 const ALL = '__all__';
@@ -763,6 +764,8 @@ function openSettings() {
 
 function init() {
   saveCfg(state.cfg);
+  const ver = $('#appVersion');
+  if (ver) ver.textContent = 'v' + APP_VERSION;
 
   on('#settingsBtn', 'onclick', openSettings);
   on('#closeSettings', 'onclick', () => $('#settingsPanel').classList.add('hidden'));
