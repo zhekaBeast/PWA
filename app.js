@@ -59,7 +59,14 @@ function isConfigured() {
 }
 
 function requireConfigured() {
-  if (isConfigured()) return true;
+  if (isConfigured()) {
+    if (/[^\x21-\x7e]/.test(state.cfg.token)) {
+      toast('Токен содержит недопустимые символы — введите его заново в настройках');
+      openSettings();
+      return false;
+    }
+    return true;
+  }
   toast('Сначала укажите владельца, репозиторий и токен в настройках');
   openSettings();
   return false;
@@ -79,8 +86,8 @@ async function api(path, opts = {}) {
       ...opts,
       headers: { ...authHeaders(), ...(opts.headers || {}) },
     });
-  } catch {
-    throw new Error('Нет связи с GitHub API (проверьте сеть)');
+  } catch (e) {
+    throw new Error('Нет связи с GitHub API: ' + (e && e.message ? e.message : 'проверьте сеть'));
   }
   if (!res.ok) {
     let detail = '';
@@ -768,6 +775,10 @@ function init() {
     };
     if (!cfg.owner || !cfg.repo || !cfg.token) {
       toast('Заполните владельца, репозиторий и токен');
+      return;
+    }
+    if (/[^\x21-\x7e]/.test(cfg.token)) {
+      toast('Токен содержит недопустимые символы — скопируйте его заново');
       return;
     }
     saveCfg(cfg);
