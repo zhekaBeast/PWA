@@ -5,6 +5,11 @@ const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', '�
 
 const $ = (sel) => document.querySelector(sel);
 
+const on = (sel, prop, value) => {
+  const el = $(sel);
+  if (el) el[prop] = value;
+};
+
 const state = {
   cfg: loadCfg(),
   tree: [],
@@ -497,6 +502,7 @@ function onDayClick(ds) {
 
 function toggleCalendar(show) {
   const cal = $('#calendar');
+  if (!cal) return;
   const willShow = show ?? cal.classList.contains('hidden');
   cal.classList.toggle('hidden', !willShow);
   if (willShow) renderCalendar();
@@ -751,9 +757,9 @@ function openSettings() {
 function init() {
   saveCfg(state.cfg);
 
-  $('#settingsBtn').onclick = openSettings;
-  $('#closeSettings').onclick = () => $('#settingsPanel').classList.add('hidden');
-  $('#saveCfg').onclick = async () => {
+  on('#settingsBtn', 'onclick', openSettings);
+  on('#closeSettings', 'onclick', () => $('#settingsPanel').classList.add('hidden'));
+  on('#saveCfg', 'onclick', async () => {
     const cfg = {
       owner: $('#cfgOwner').value.trim(),
       repo: $('#cfgRepo').value.trim(),
@@ -772,62 +778,65 @@ function init() {
     } catch (e) {
       toast('Ошибка: ' + friendlyError(e));
     }
-  };
+  });
 
-  $('#tabs').onclick = (e) => {
+  on('#tabs', 'onclick', (e) => {
     const btn = e.target.closest('.tab');
     if (!btn) return;
     state.tab = btn.dataset.tab;
     document.querySelectorAll('#tabs .tab').forEach((t) => t.classList.toggle('active', t === btn));
     renderTopics();
-  };
-
-  $('#newTopicBtn').onclick = openTopicModal;
-  $('#topicClose').onclick = closeTopicModal;
-  $('#topicCancel').onclick = closeTopicModal;
-  $('#topicModal').onclick = (e) => { if (e.target.id === 'topicModal') closeTopicModal(); };
-  $('#createTopicBtn').onclick = createTopic;
-
-  $('#newNoteBtn').onclick = openComposer;
-  $('#composerClose').onclick = closeComposer;
-  $('#composerCancel').onclick = closeComposer;
-  $('#composer').onclick = (e) => { if (e.target.id === 'composer') closeComposer(); };
-  $('#sendBtn').onclick = sendNote;
-  $('#noteText').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendNote();
   });
 
-  $('#favBtn').onclick = toggleFavorite;
-  $('#deleteTopicBtn').onclick = deleteCurrentTopic;
+  on('#newTopicBtn', 'onclick', openTopicModal);
+  on('#topicClose', 'onclick', closeTopicModal);
+  on('#topicCancel', 'onclick', closeTopicModal);
+  on('#topicModal', 'onclick', (e) => { if (e.target.id === 'topicModal') closeTopicModal(); });
+  on('#createTopicBtn', 'onclick', createTopic);
 
-  $('#dateFilterBtn').onclick = (e) => {
+  on('#newNoteBtn', 'onclick', openComposer);
+  on('#composerClose', 'onclick', closeComposer);
+  on('#composerCancel', 'onclick', closeComposer);
+  on('#composer', 'onclick', (e) => { if (e.target.id === 'composer') closeComposer(); });
+  on('#sendBtn', 'onclick', sendNote);
+  const noteText = $('#noteText');
+  if (noteText) {
+    noteText.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendNote();
+    });
+  }
+
+  on('#favBtn', 'onclick', toggleFavorite);
+  on('#deleteTopicBtn', 'onclick', deleteCurrentTopic);
+
+  on('#dateFilterBtn', 'onclick', (e) => {
     e.stopPropagation();
     toggleCalendar();
-  };
-  $('#calendar').onclick = (e) => e.stopPropagation();
+  });
+  on('#calendar', 'onclick', (e) => e.stopPropagation());
   document.addEventListener('click', () => toggleCalendar(false));
-  $('#calPrev').onclick = () => {
+  on('#calPrev', 'onclick', () => {
     state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() - 1, 1);
     renderCalendar();
-  };
-  $('#calNext').onclick = () => {
+  });
+  on('#calNext', 'onclick', () => {
     state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() + 1, 1);
     renderCalendar();
-  };
-  $('#calReset').onclick = () => {
+  });
+  on('#calReset', 'onclick', () => {
     state.filterFrom = '';
     state.filterTo = '';
     renderEntries();
-  };
+  });
 
-  $('#modalClose').onclick = () => $('#modal').classList.add('hidden');
-  $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); };
-  $('#historyBtn').onclick = () => loadHistory(state.currentNotePath, $('#historyList'));
-  $('#deleteNoteBtn').onclick = deleteCurrentNote;
+  on('#modalClose', 'onclick', () => $('#modal').classList.add('hidden'));
+  on('#modal', 'onclick', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
+  on('#historyBtn', 'onclick', () => loadHistory(state.currentNotePath, $('#historyList')));
+  on('#deleteNoteBtn', 'onclick', deleteCurrentNote);
 
-  $('#confirmYes').onclick = () => closeConfirm(true);
-  $('#confirmNo').onclick = () => closeConfirm(false);
-  $('#confirmModal').onclick = (e) => { if (e.target.id === 'confirmModal') closeConfirm(false); };
+  on('#confirmYes', 'onclick', () => closeConfirm(true));
+  on('#confirmNo', 'onclick', () => closeConfirm(false));
+  on('#confirmModal', 'onclick', (e) => { if (e.target.id === 'confirmModal') closeConfirm(false); });
 
   if (state.cfg.owner && state.cfg.repo && state.cfg.token) {
     loadTree().catch((e) => toast('Ошибка: ' + friendlyError(e)));
