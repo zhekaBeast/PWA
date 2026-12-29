@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.5';
+const APP_VERSION = '1.0.6';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -516,13 +516,8 @@ function renderEntries() {
 function updateDateFilterLabel() {
   const btn = $('#dateFilterBtn');
   if (!btn) return;
-  if (!state.filterFrom) {
-    btn.textContent = 'Все дни';
-  } else if (!state.filterTo || state.filterTo === state.filterFrom) {
-    btn.textContent = parseDateRu(state.filterFrom);
-  } else {
-    btn.textContent = `${parseDateRu(state.filterFrom)} – ${parseDateRu(state.filterTo)}`;
-  }
+  btn.textContent = '📅';
+  btn.title = 'Фильтр по датам';
 }
 
 function renderCalendar() {
