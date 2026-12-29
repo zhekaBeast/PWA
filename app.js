@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.7';
+const APP_VERSION = '1.0.8';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -264,12 +264,8 @@ function latestByTopic() {
     const m = name.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
     if (!m) continue;
     const ts = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
-    let p = topicOfNote(note.path);
-    for (;;) {
-      if (!map.has(p) || map.get(p) < ts) map.set(p, ts);
-      if (!p) break;
-      p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
-    }
+    const p = topicOfNote(note.path);
+    if (!map.has(p) || map.get(p) < ts) map.set(p, ts);
   }
   return map;
 }
@@ -357,15 +353,8 @@ function renderList(box, topics) {
 function renderRecent(box, topics) {
   const latest = latestByTopic();
   const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))]
-    .filter((it) => latest.has(it.path) || it.path !== '')
-    .sort((a, b) => {
-      const la = latest.get(a.path) || '';
-      const lb = latest.get(b.path) || '';
-      if (la && lb) return lb.localeCompare(la);
-      if (la) return -1;
-      if (lb) return 1;
-      return a.label.localeCompare(b.label);
-    });
+    .filter((it) => latest.has(it.path))
+    .sort((a, b) => latest.get(b.path).localeCompare(latest.get(a.path)));
   if (!items.length) {
     box.innerHTML = '<div class="empty">Тем нет</div>';
     return;
