@@ -8,11 +8,10 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <header>
-    <h1>Гит-блокнот</h1>
     <span id="appVersion" class="version"></span>
     <div class="header-actions">
       <span id="syncStatus" class="sync-status"></span>
@@ -21,31 +20,19 @@
     </div>
   </header>
 
-  <section id="settingsPanel" class="settings hidden">
-    <h2>Настройки</h2>
-    <label>Владелец репозитория<input id="cfgOwner" placeholder="username"></label>
-    <label>Репозиторий<input id="cfgRepo" placeholder="notes"></label>
-    <label>Ветка<input id="cfgBranch" placeholder="main"></label>
-    <label>Токен (fine-grained PAT, Contents: read &amp; write)<input id="cfgToken" type="password" placeholder="github_pat_..."></label>
-    <div class="settings-actions">
-      <button id="saveCfg" class="primary">Сохранить</button>
-      <button id="closeSettings">Закрыть</button>
-    </div>
-    <p class="hint">Токен хранится только в этом браузере (localStorage) и отправляется напрямую в api.github.com.</p>
-  </section>
-
   <main>
     <aside>
       <div class="aside-head">
-        <div class="tabs" id="tabs">
-          <button class="tab active" data-tab="topics">Темы</button>
-          <button class="tab" data-tab="recent">Недавние</button>
-          <button class="tab" data-tab="favorites">Избранные</button>
-        </div>
         <button id="newTopicBtn" class="icon-btn" title="Новая тема">+</button>
         <button id="collapseThemes" class="icon-btn" title="Свернуть темы">‹</button>
       </div>
       <div id="topics" class="topics"></div>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="topics" title="Дерево тем">🌳</button>
+        <button class="tab" data-tab="list" title="Все темы списком">☰</button>
+        <button class="tab" data-tab="recent" title="Недавние">🕘</button>
+        <button class="tab" data-tab="favorites" title="Избранные">★</button>
+      </div>
     </aside>
 
     <section class="content">
@@ -111,6 +98,20 @@
     </div>
   </div>
 
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-box composer-box">
+      <div class="modal-head">
+        <h2>Настройки</h2>
+        <button id="closeSettings" class="icon-btn" title="Закрыть и сохранить">✕</button>
+      </div>
+      <label>Владелец репозитория<input id="cfgOwner" placeholder="username"></label>
+      <label>Репозиторий<input id="cfgRepo" placeholder="notes"></label>
+      <label>Ветка<input id="cfgBranch" placeholder="main"></label>
+      <label>Токен (fine-grained PAT, Contents: read &amp; write)<input id="cfgToken" type="password" placeholder="github_pat_..."></label>
+      <p class="hint">Токен хранится только в этом браузере (localStorage) и отправляется напрямую в api.github.com. Настройки сохраняются при закрытии окна.</p>
+    </div>
+  </div>
+
   <div id="modal" class="modal hidden">
     <div class="modal-box">
       <div class="modal-head">
@@ -144,6 +145,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

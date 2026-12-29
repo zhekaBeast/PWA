@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.4';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -19,7 +19,7 @@ const state = {
   filterFrom: '',
   filterTo: '',
   calMonth: startOfMonth(new Date()),
-  collapsed: new Set(),
+  expanded: new Set(),
   tab: 'topics',
   favorites: new Set(),
   currentNotePath: null,
@@ -304,6 +304,8 @@ function renderTopics() {
 
     const tree = buildTopicTree(topics);
     box.appendChild(renderNode({ name: 'Корень', path: '', children: tree.children }));
+  } else if (state.tab === 'list') {
+    renderList(box, topics);
   } else if (state.tab === 'recent') {
     renderRecent(box, topics);
   } else {
@@ -324,35 +326,32 @@ function renderNode(node) {
   label.onclick = () => selectTopic(node.path);
   attachDrop(label, node.path);
   row.appendChild(label);
-
-  const hasChildren = node.children.length > 0;
-  const collapsed = state.collapsed.has(node.path);
-  if (hasChildren) {
-    const toggle = document.createElement('button');
-    toggle.className = 'toggle';
-    toggle.textContent = collapsed ? '▸' : '▾';
-    toggle.title = collapsed ? 'Развернуть' : 'Свернуть';
-    toggle.onclick = (e) => {
-      e.stopPropagation();
-      if (collapsed) state.collapsed.delete(node.path);
-      else state.collapsed.add(node.path);
-      renderTopics();
-    };
-    row.appendChild(toggle);
-  } else {
-    const spacer = document.createElement('span');
-    spacer.className = 'toggle-spacer';
-    row.appendChild(spacer);
-  }
   wrap.appendChild(row);
 
-  if (hasChildren && !collapsed) {
+  const hasChildren = node.children.length > 0;
+  if (hasChildren && state.expanded.has(node.path)) {
     const children = document.createElement('div');
     children.className = 'tree-children';
     for (const c of node.children) children.appendChild(renderNode(c));
     wrap.appendChild(children);
   }
   return wrap;
+}
+
+function renderList(box, topics) {
+  const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))];
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'topic-row';
+    const btn = document.createElement('button');
+    btn.className = 'topic' + (state.currentTopic === it.path ? ' active' : '');
+    btn.textContent = it.label;
+    btn.title = it.label;
+    btn.onclick = () => selectTopic(it.path);
+    attachDrop(btn, it.path);
+    row.appendChild(btn);
+    box.appendChild(row);
+  }
 }
 
 function renderRecent(box, topics) {
@@ -418,10 +417,25 @@ function fillTopicSelect(sel, selected) {
   sel.value = items.some((it) => it.path === selected) ? selected : '';
 }
 
+function expandTo(path) {
+  state.expanded = new Set();
+  if (path === ALL) return;
+  if (path === '') {
+    state.expanded.add('');
+    return;
+  }
+  let cur = '';
+  for (const part of path.split('/')) {
+    cur = cur ? `${cur}/${part}` : part;
+    state.expanded.add(cur);
+  }
+}
+
 function selectTopic(path) {
   state.currentTopic = path;
   state.filterFrom = '';
   state.filterTo = '';
+  expandTo(path);
   renderTopics();
   renderEntries();
 }
@@ -866,12 +880,9 @@ async function pullRemote() {
   const isDeletedTopic = (p) => state.db.deletedTopics.some((t) => p === t || p.startsWith(t + '/'));
 
   const remoteTopics = tree.filter((t) => t.type === 'tree').map((t) => t.path).filter((p) => !isDeletedTopic(p));
-  const pendingTopics = new Set();
-  for (const o of state.db.queue) {
-    if (o.type === 'put' && o.path.endsWith('.gitkeep')) pendingTopics.add(o.path.replace(/\/?\.gitkeep$/, ''));
-  }
-  const topicSet = new Set(remoteTopics);
-  for (const t of state.db.topics) if (pendingTopics.has(t)) topicSet.add(t);
+  // topics are merged additively: local ones are never dropped just because git hasn't caught up
+  const topicSet = new Set(state.db.topics);
+  for (const t of remoteTopics) topicSet.add(t);
   state.db.topics = [...topicSet].sort();
 
   for (const [p, b] of remoteMd) {
@@ -1054,7 +1065,30 @@ function openSettings() {
   $('#cfgRepo').value = c.repo || '';
   $('#cfgBranch').value = c.branch || 'main';
   $('#cfgToken').value = c.token || '';
-  $('#settingsPanel').classList.remove('hidden');
+  $('#settingsModal').classList.remove('hidden');
+}
+
+function saveSettingsFromForm(silent) {
+  const cfg = {
+    owner: $('#cfgOwner').value.trim(),
+    repo: $('#cfgRepo').value.trim(),
+    branch: $('#cfgBranch').value.trim() || 'main',
+    token: $('#cfgToken').value.trim(),
+  };
+  if (!cfg.owner || !cfg.repo || !cfg.token) return false;
+  if (/[^\x21-\x7e]/.test(cfg.token)) {
+    if (!silent) toast('Токен содержит недопустимые символы — скопируйте его заново');
+    return false;
+  }
+  saveCfg(cfg);
+  renderAll();
+  syncNow();
+  return true;
+}
+
+function closeSettings() {
+  if (saveSettingsFromForm(false)) toast('Настройки сохранены');
+  $('#settingsModal').classList.add('hidden');
 }
 
 function renderAll() {
@@ -1070,27 +1104,11 @@ function init() {
   if (ver) ver.textContent = 'v' + APP_VERSION;
 
   on('#settingsBtn', 'onclick', openSettings);
-  on('#closeSettings', 'onclick', () => $('#settingsPanel').classList.add('hidden'));
-  on('#saveCfg', 'onclick', async () => {
-    const cfg = {
-      owner: $('#cfgOwner').value.trim(),
-      repo: $('#cfgRepo').value.trim(),
-      branch: $('#cfgBranch').value.trim() || 'main',
-      token: $('#cfgToken').value.trim(),
-    };
-    if (!cfg.owner || !cfg.repo || !cfg.token) {
-      toast('Заполните владельца, репозиторий и токен');
-      return;
-    }
-    if (/[^\x21-\x7e]/.test(cfg.token)) {
-      toast('Токен содержит недопустимые символы — скопируйте его заново');
-      return;
-    }
-    saveCfg(cfg);
-    renderAll();
-    $('#settingsPanel').classList.add('hidden');
-    toast('Настройки сохранены');
-    syncNow();
+  on('#closeSettings', 'onclick', closeSettings);
+  on('#settingsModal', 'onclick', (e) => { if (e.target.id === 'settingsModal') closeSettings(); });
+  ['#cfgOwner', '#cfgRepo', '#cfgBranch', '#cfgToken'].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.addEventListener('change', () => saveSettingsFromForm(true));
   });
 
   on('#tabs', 'onclick', (e) => {
