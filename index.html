@@ -7,13 +7,14 @@
   <title>Гит-блокнот</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <header>
     <h1>Гит-блокнот</h1>
     <span id="appVersion" class="version"></span>
     <div class="header-actions">
+      <span id="syncStatus" class="sync-status"></span>
       <span id="repoLabel" class="repo-label"></span>
       <button id="settingsBtn" class="icon-btn" title="Настройки">⚙</button>
     </div>
@@ -115,10 +116,9 @@
       <div id="modalPath" class="modal-path"></div>
       <pre id="modalContent" class="modal-content"></pre>
       <div class="modal-actions">
-        <button id="historyBtn">История изменений</button>
+        <label class="move-label">Переместить в<select id="moveSelect"></select></label>
         <button id="deleteNoteBtn" class="danger">✕ Удалить запись</button>
       </div>
-      <div id="historyList" class="history hidden"></div>
     </div>
   </div>
 
@@ -137,6 +137,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const LS_KEY = 'gitnotebook-config';
+const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
 const ALL = '__all__';
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
@@ -13,8 +14,7 @@ const on = (sel, prop, value) => {
 
 const state = {
   cfg: loadCfg(),
-  tree: [],
-  topics: [],
+  db: emptyDb(),
   currentTopic: '',
   filterFrom: '',
   filterTo: '',
@@ -23,11 +23,41 @@ const state = {
   tab: 'topics',
   favorites: new Set(),
   currentNotePath: null,
-  contentCache: new Map(),
+  syncing: false,
 };
+
+function emptyDb() {
+  return { topics: [], notes: {}, queue: [] };
+}
 
 function loadCfg() {
   try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch { return {}; }
+}
+
+function dbKey() {
+  return `${DB_PREFIX}${state.cfg.owner}/${state.cfg.repo}`;
+}
+
+function loadDb() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(dbKey()));
+    if (!raw || typeof raw !== 'object') return emptyDb();
+    return {
+      topics: Array.isArray(raw.topics) ? raw.topics : [],
+      notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
+      queue: Array.isArray(raw.queue) ? raw.queue : [],
+    };
+  } catch {
+    return emptyDb();
+  }
+}
+
+function saveDb() {
+  try {
+    localStorage.setItem(dbKey(), JSON.stringify(state.db));
+  } catch {
+    toast('Не удалось сохранить локальные данные (переполнено хранилище)');
+  }
 }
 
 function favKey() {
@@ -47,6 +77,7 @@ function saveCfg(cfg) {
   localStorage.setItem(LS_KEY, JSON.stringify(cfg));
   $('#repoLabel').textContent = cfg.owner && cfg.repo ? `${cfg.owner}/${cfg.repo}` : '';
   state.favorites = loadFavorites();
+  state.db = loadDb();
 }
 
 function authHeaders() {
@@ -88,7 +119,9 @@ async function api(path, opts = {}) {
       headers: { ...authHeaders(), ...(opts.headers || {}) },
     });
   } catch (e) {
-    throw new Error('Нет связи с GitHub API: ' + (e && e.message ? e.message : 'проверьте сеть'));
+    const err = new Error('Нет связи с GitHub API: ' + (e && e.message ? e.message : 'проверьте сеть'));
+    err.network = true;
+    throw err;
   }
   if (!res.ok) {
     let detail = '';
@@ -121,16 +154,19 @@ function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+function rand4() {
+  return Math.random().toString(16).slice(2, 6).padEnd(4, '0');
+}
+
 function formatStamp(name) {
   const m = name.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
   if (!m) return null;
   const [, y, mo, d, h, mi, s] = m;
   return `${d}.${mo}.${y} ${h}:${mi}:${s}`;
-}
-
-function formatDate(iso) {
-  const d = new Date(iso);
-  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function formatStampTs(ts) {
@@ -154,6 +190,7 @@ function parseDateRu(ds) {
 
 function toast(text) {
   const el = $('#toast');
+  if (!el) return;
   el.textContent = text;
   el.classList.add('show');
   clearTimeout(toast._t);
@@ -164,25 +201,36 @@ function repoPath() {
   return `/repos/${state.cfg.owner}/${state.cfg.repo}`;
 }
 
-async function loadTree() {
-  const { owner, repo } = state.cfg;
-  if (!owner || !repo) return;
-  let branch = state.cfg.branch || 'main';
-  let data;
-  try {
-    data = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
-  } catch (e) {
-    if (e.status !== 404) throw e;
-    const info = await api(repoPath());
-    branch = info.default_branch;
-    saveCfg({ ...state.cfg, branch });
-    data = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+function allTopics() {
+  const set = new Set(state.db.topics);
+  for (const p of Object.keys(state.db.notes)) {
+    let t = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+    while (t) {
+      set.add(t);
+      t = t.includes('/') ? t.slice(0, t.lastIndexOf('/')) : '';
+    }
   }
-  state.tree = data.tree || [];
-  state.topics = state.tree.filter((t) => t.type === 'tree').map((t) => t.path).sort();
-  renderTopics();
-  fillTopicSelect($('#topicSelect'), state.currentTopic === ALL ? '' : state.currentTopic);
-  renderEntries();
+  return [...set].sort();
+}
+
+function topicOfNote(path) {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+}
+
+function entriesFor(topic) {
+  const out = [];
+  for (const note of Object.values(state.db.notes)) {
+    if (!note.path.endsWith('.md')) continue;
+    const name = note.path.split('/').pop();
+    if (topic === ALL) {
+      out.push({ path: note.path, name, content: note.content });
+    } else if (topic === '') {
+      if (!note.path.includes('/')) out.push({ path: note.path, name, content: note.content });
+    } else if (note.path.startsWith(topic + '/') && !note.path.slice(topic.length + 1).includes('/')) {
+      out.push({ path: note.path, name, content: note.content });
+    }
+  }
+  return out.sort((a, b) => b.name.localeCompare(a.name));
 }
 
 function buildTopicTree(paths) {
@@ -207,13 +255,13 @@ function buildTopicTree(paths) {
 
 function latestByTopic() {
   const map = new Map();
-  for (const t of state.tree) {
-    if (t.type !== 'blob' || !t.path.endsWith('.md')) continue;
-    const name = t.path.split('/').pop();
+  for (const note of Object.values(state.db.notes)) {
+    if (!note.path.endsWith('.md')) continue;
+    const name = note.path.split('/').pop();
     const m = name.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
     if (!m) continue;
     const ts = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
-    let p = t.path.includes('/') ? t.path.slice(0, t.path.lastIndexOf('/')) : '';
+    let p = topicOfNote(note.path);
     for (;;) {
       if (!map.has(p) || map.get(p) < ts) map.set(p, ts);
       if (!p) break;
@@ -223,9 +271,24 @@ function latestByTopic() {
   return map;
 }
 
+function attachDrop(el, topicPath) {
+  el.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    el.classList.add('drop-target');
+  });
+  el.addEventListener('dragleave', () => el.classList.remove('drop-target'));
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    el.classList.remove('drop-target');
+    const notePath = e.dataTransfer.getData('text/plain');
+    if (notePath) moveNote(notePath, topicPath);
+  });
+}
+
 function renderTopics() {
   const box = $('#topics');
   box.innerHTML = '';
+  const topics = allTopics();
   if (state.tab === 'topics') {
     const allRow = document.createElement('div');
     allRow.className = 'topic-row';
@@ -236,12 +299,12 @@ function renderTopics() {
     allRow.appendChild(allBtn);
     box.appendChild(allRow);
 
-    const tree = buildTopicTree(state.topics);
+    const tree = buildTopicTree(topics);
     box.appendChild(renderNode({ name: 'Корень', path: '', children: tree.children }));
   } else if (state.tab === 'recent') {
-    renderRecent(box);
+    renderRecent(box, topics);
   } else {
-    renderFavorites(box);
+    renderFavorites(box, topics);
   }
 }
 
@@ -256,6 +319,7 @@ function renderNode(node) {
   label.textContent = node.name;
   label.title = node.path || 'Корень';
   label.onclick = () => selectTopic(node.path);
+  attachDrop(label, node.path);
   row.appendChild(label);
 
   const hasChildren = node.children.length > 0;
@@ -288,9 +352,9 @@ function renderNode(node) {
   return wrap;
 }
 
-function renderRecent(box) {
+function renderRecent(box, topics) {
   const latest = latestByTopic();
-  const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))]
+  const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))]
     .filter((it) => latest.has(it.path) || it.path !== '')
     .sort((a, b) => {
       const la = latest.get(a.path) || '';
@@ -312,13 +376,14 @@ function renderRecent(box) {
     const ts = latest.get(it.path);
     btn.innerHTML = `<span class="topic-label">${escapeHtml(it.label)}</span><span class="topic-meta">${ts ? escapeHtml(formatStampTs(ts)) : 'нет записей'}</span>`;
     btn.onclick = () => selectTopic(it.path);
+    attachDrop(btn, it.path);
     row.appendChild(btn);
     box.appendChild(row);
   }
 }
 
-function renderFavorites(box) {
-  const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))]
+function renderFavorites(box, topics) {
+  const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))]
     .filter((it) => state.favorites.has(it.path));
   if (!items.length) {
     box.innerHTML = '<div class="empty">Избранных тем нет</div>';
@@ -331,14 +396,16 @@ function renderFavorites(box) {
     btn.className = 'topic' + (state.currentTopic === it.path ? ' active' : '');
     btn.textContent = it.label;
     btn.onclick = () => selectTopic(it.path);
+    attachDrop(btn, it.path);
     row.appendChild(btn);
     box.appendChild(row);
   }
 }
 
 function fillTopicSelect(sel, selected) {
+  if (!sel) return;
   sel.innerHTML = '';
-  const items = [{ path: '', label: 'Корень' }, ...state.topics.map((p) => ({ path: p, label: p }))];
+  const items = [{ path: '', label: 'Корень' }, ...allTopics().map((p) => ({ path: p, label: p }))];
   for (const it of items) {
     const opt = document.createElement('option');
     opt.value = it.path;
@@ -356,21 +423,6 @@ function selectTopic(path) {
   renderEntries();
 }
 
-function topicEntries() {
-  if (state.currentTopic === ALL) {
-    return state.tree
-      .filter((t) => t.type === 'blob' && t.path.endsWith('.md'))
-      .map((t) => ({ path: t.path, name: t.path.split('/').pop() }))
-      .sort((a, b) => b.name.localeCompare(a.name) || b.path.localeCompare(a.path));
-  }
-  const prefix = state.currentTopic ? state.currentTopic + '/' : '';
-  return state.tree
-    .filter((t) => t.type === 'blob' && t.path.endsWith('.md') && t.path.startsWith(prefix))
-    .filter((t) => !t.path.slice(prefix.length).includes('/'))
-    .map((t) => ({ path: t.path, name: t.path.slice(prefix.length) }))
-    .sort((a, b) => b.name.localeCompare(a.name));
-}
-
 function entryDate(name) {
   const m = name.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
@@ -378,7 +430,7 @@ function entryDate(name) {
 
 function markedDates() {
   const set = new Set();
-  for (const e of topicEntries()) {
+  for (const e of entriesFor(state.currentTopic)) {
     const d = entryDate(e.name);
     if (d) set.add(d);
   }
@@ -386,7 +438,7 @@ function markedDates() {
 }
 
 function filteredEntries() {
-  const all = topicEntries();
+  const all = entriesFor(state.currentTopic);
   if (!state.filterFrom) return all;
   const from = state.filterFrom;
   const to = state.filterTo || state.filterFrom;
@@ -396,17 +448,10 @@ function filteredEntries() {
   });
 }
 
-async function fetchContent(path) {
-  if (state.contentCache.has(path)) return state.contentCache.get(path);
-  const data = await api(`${repoPath()}/contents/${encPath(path)}?ref=${encodeURIComponent(state.cfg.branch || 'main')}`);
-  const text = b64decode(data.content);
-  state.contentCache.set(path, text);
-  return text;
-}
-
 function updateHeadButtons() {
   const star = $('#favBtn');
   const delTopic = $('#deleteTopicBtn');
+  if (!star || !delTopic) return;
   const isAll = state.currentTopic === ALL;
   star.classList.toggle('hidden', isAll);
   delTopic.classList.toggle('hidden', isAll || state.currentTopic === '');
@@ -418,6 +463,7 @@ function updateHeadButtons() {
 
 function renderEntries() {
   const list = $('#entries');
+  if (!list) return;
   list.innerHTML = '';
   $('#entriesTitle').textContent = state.currentTopic === ALL ? 'Все' : (state.currentTopic || 'Корень');
   updateDateFilterLabel();
@@ -431,20 +477,25 @@ function renderEntries() {
   for (const e of entries) {
     const item = document.createElement('button');
     item.className = 'entry';
+    item.draggable = true;
     const stamp = formatStamp(e.name) || e.name;
-    const dir = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '';
-    item.innerHTML = `<span class="entry-head"><span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-topic">${escapeHtml(dir || 'Корень')}</span></span><span class="entry-text">…</span>`;
-    item.onclick = () => openNote(e.path, e.name);
+    const dir = topicOfNote(e.path);
+    item.innerHTML = `<span class="entry-head"><span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-topic">${escapeHtml(dir || 'Корень')}</span></span><span class="entry-text"></span>`;
+    item.querySelector('.entry-text').textContent = e.content || '…';
+    item.onclick = () => openNote(e.path);
+    item.addEventListener('dragstart', (ev) => {
+      ev.dataTransfer.setData('text/plain', e.path);
+      ev.dataTransfer.effectAllowed = 'move';
+      item.classList.add('dragging');
+    });
+    item.addEventListener('dragend', () => item.classList.remove('dragging'));
     list.appendChild(item);
-    const textEl = item.querySelector('.entry-text');
-    fetchContent(e.path)
-      .then((text) => { textEl.textContent = text; })
-      .catch(() => { textEl.textContent = '(не удалось загрузить)'; });
   }
 }
 
 function updateDateFilterLabel() {
   const btn = $('#dateFilterBtn');
+  if (!btn) return;
   if (!state.filterFrom) {
     btn.textContent = 'Все дни';
   } else if (!state.filterTo || state.filterTo === state.filterFrom) {
@@ -456,6 +507,7 @@ function updateDateFilterLabel() {
 
 function renderCalendar() {
   const days = $('#calDays');
+  if (!days) return;
   const year = state.calMonth.getFullYear();
   const month = state.calMonth.getMonth();
   $('#calTitle').textContent = `${MONTHS[month]} ${year}`;
@@ -490,6 +542,7 @@ function renderCalendar() {
 
 function updateSelectionLabel() {
   const el = $('#calSelection');
+  if (!el) return;
   if (!state.filterFrom) el.textContent = 'День не выбран';
   else if (!state.filterTo || state.filterTo === state.filterFrom) el.textContent = parseDateRu(state.filterFrom);
   else el.textContent = `${parseDateRu(state.filterFrom)} – ${parseDateRu(state.filterTo)}`;
@@ -516,33 +569,16 @@ function toggleCalendar(show) {
   if (willShow) renderCalendar();
 }
 
-async function openNote(path, name) {
-  if (!requireConfigured()) return;
-  try {
-    const text = await fetchContent(path);
-    state.currentNotePath = path;
-    $('#modalTitle').textContent = formatStamp(name) || name;
-    $('#modalPath').textContent = path;
-    $('#modalContent').textContent = text;
-    $('#historyList').classList.add('hidden');
-    $('#historyList').innerHTML = '';
-    $('#modal').classList.remove('hidden');
-  } catch (e) {
-    toast('Ошибка: ' + friendlyError(e));
-  }
-}
-
-async function loadHistory(path, target) {
-  if (!requireConfigured()) return;
-  try {
-    const commits = await api(`${repoPath()}/commits?path=${encodeURIComponent(path)}&per_page=30`);
-    target.innerHTML = commits.length
-      ? commits.map((c) => `<div class="commit"><div class="commit-msg">${escapeHtml(c.commit.message)}</div><div class="commit-meta">${formatDate(c.commit.author.date)} · ${c.sha.slice(0, 7)}</div></div>`).join('')
-      : '<div class="empty">Нет истории</div>';
-    target.classList.remove('hidden');
-  } catch (e) {
-    toast('Ошибка: ' + friendlyError(e));
-  }
+function openNote(path) {
+  const note = state.db.notes[path];
+  if (!note) return;
+  state.currentNotePath = path;
+  const name = path.split('/').pop();
+  $('#modalTitle').textContent = formatStamp(name) || name;
+  $('#modalPath').textContent = path;
+  $('#modalContent').textContent = note.content || '';
+  fillTopicSelect($('#moveSelect'), topicOfNote(path));
+  $('#modal').classList.remove('hidden');
 }
 
 function toggleFavorite() {
@@ -555,100 +591,280 @@ function toggleFavorite() {
   if (state.tab === 'favorites') renderTopics();
 }
 
-let mutationQueue = Promise.resolve();
-
-function queueMutation(fn) {
-  const p = mutationQueue.then(fn, fn);
-  mutationQueue = p.catch(() => {});
-  return p;
+function updateSyncStatus() {
+  const el = $('#syncStatus');
+  if (!el) return;
+  const n = state.db.queue.length;
+  let text = '';
+  if (isConfigured()) {
+    if (!navigator.onLine) text = n ? `офлайн · ${n}` : 'офлайн';
+    else if (state.syncing) text = 'синхронизация…';
+    else if (n) text = `в очереди: ${n}`;
+    else text = '✓';
+  }
+  el.textContent = text;
 }
 
-async function deleteFiles(files, message) {
-  const branch = state.cfg.branch || 'main';
-  for (const f of files) {
-    let sha = f.sha;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await api(`${repoPath()}/contents/${encPath(f.path)}`, {
-          method: 'DELETE',
-          body: JSON.stringify({ message, sha, branch }),
-        });
-        break;
-      } catch (e) {
-        if ((e.status === 404 || e.status === 409 || e.status === 422) && attempt < 2) {
-          const tree = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
-          const node = (tree.tree || []).find((t) => t.type === 'blob' && t.path === f.path);
-          if (!node) break;
-          sha = node.sha;
-          continue;
-        }
-        throw e;
-      }
+function createNote(topic, text) {
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  let name = `${stamp}-${rand4()}.md`;
+  let path = topic ? `${topic}/${name}` : name;
+  while (state.db.notes[path]) {
+    name = `${stamp}-${rand4()}.md`;
+    path = topic ? `${topic}/${name}` : name;
+  }
+  state.db.notes[path] = { path, content: text, sha: null };
+  state.db.queue.push({ id: uid(), type: 'put', path, content: text, message: `Запись в «${topic || 'корень'}» ${stamp}` });
+  saveDb();
+  renderAll();
+  scheduleSync();
+}
+
+function createTopic(parent, name) {
+  const path = parent ? `${parent}/${name}` : name;
+  if (allTopics().includes(path)) {
+    toast('Такая тема уже есть');
+    return false;
+  }
+  state.db.topics.push(path);
+  state.db.queue.push({ id: uid(), type: 'put', path: `${path}/.gitkeep`, content: '', message: `Создать тему «${path}»` });
+  saveDb();
+  renderAll();
+  scheduleSync();
+  return true;
+}
+
+function deleteNote(path) {
+  const note = state.db.notes[path];
+  if (!note) return;
+  delete state.db.notes[path];
+  const putIdx = state.db.queue.findIndex((o) => o.type === 'put' && o.path === path && !o._started);
+  if (putIdx >= 0) {
+    state.db.queue.splice(putIdx, 1);
+  } else {
+    state.db.queue = state.db.queue.filter((o) => !(o.type === 'move' && (o.from === path || o.to === path) && !o._started));
+    state.db.queue.push({ id: uid(), type: 'delete', path });
+  }
+  saveDb();
+  renderAll();
+  scheduleSync();
+}
+
+function deleteTopic(topic) {
+  const paths = Object.keys(state.db.notes).filter((p) => p === topic || p.startsWith(topic + '/'));
+  paths.forEach((p) => delete state.db.notes[p]);
+  state.db.topics = state.db.topics.filter((t) => t !== topic && !t.startsWith(topic + '/'));
+  state.db.queue = state.db.queue.filter((o) => {
+    if (o._started) return true;
+    if (o.type === 'put' && (o.path === topic || o.path.startsWith(topic + '/'))) return false;
+    if (o.type === 'move' && (o.from === topic || o.from.startsWith(topic + '/') || o.to === topic || o.to.startsWith(topic + '/'))) return false;
+    return true;
+  });
+  state.db.queue.push({ id: uid(), type: 'deleteTopic', path: topic });
+  saveDb();
+  renderAll();
+  scheduleSync();
+}
+
+function moveNote(notePath, targetTopic) {
+  const note = state.db.notes[notePath];
+  if (!note) return null;
+  const fromDir = topicOfNote(notePath);
+  if (fromDir === targetTopic) return null;
+  const base = notePath.split('/').pop();
+  let newPath = targetTopic ? `${targetTopic}/${base}` : base;
+  if (state.db.notes[newPath]) {
+    const stem = base.replace(/\.md$/, '');
+    newPath = (targetTopic ? targetTopic + '/' : '') + `${stem}-${rand4()}.md`;
+  }
+  delete state.db.notes[notePath];
+  note.path = newPath;
+  state.db.notes[newPath] = note;
+  const putOp = state.db.queue.find((o) => o.type === 'put' && o.path === notePath && !o._started);
+  if (putOp) {
+    putOp.path = newPath;
+  } else {
+    state.db.queue.push({
+      id: uid(),
+      type: 'move',
+      from: notePath,
+      to: newPath,
+      content: note.content,
+      message: `Переместить запись в «${targetTopic || 'корень'}»`,
+    });
+  }
+  saveDb();
+  renderAll();
+  scheduleSync();
+  return newPath;
+}
+
+let syncTimer = null;
+
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow(), 300);
+}
+
+async function putFile(path, content, message, branch) {
+  const body = { message, content: b64encode(content), branch };
+  try {
+    return await api(`${repoPath()}/contents/${encPath(path)}`, { method: 'PUT', body: JSON.stringify(body) });
+  } catch (e) {
+    if (e.status !== 422 && e.status !== 409) throw e;
+    const existing = await api(`${repoPath()}/contents/${encPath(path)}?ref=${encodeURIComponent(branch)}`);
+    return await api(`${repoPath()}/contents/${encPath(path)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ ...body, sha: existing.sha }),
+    });
+  }
+}
+
+async function deleteFile(path, branch) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let sha;
+    try {
+      const data = await api(`${repoPath()}/contents/${encPath(path)}?ref=${encodeURIComponent(branch)}`);
+      sha = data.sha;
+    } catch (e) {
+      if (e.status === 404) return;
+      throw e;
+    }
+    try {
+      await api(`${repoPath()}/contents/${encPath(path)}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ message: `Удалить ${path}`, sha, branch }),
+      });
+      return;
+    } catch (e) {
+      if ((e.status === 409 || e.status === 422) && attempt < 2) continue;
+      throw e;
     }
   }
 }
 
-function removeFromTree(paths, topicPath) {
-  const set = new Set(paths);
-  state.tree = state.tree.filter((t) => {
-    if (t.type === 'blob') return !set.has(t.path);
-    if (topicPath && (t.path === topicPath || t.path.startsWith(topicPath + '/'))) return false;
-    return true;
-  });
-  state.topics = state.tree.filter((t) => t.type === 'tree').map((t) => t.path).sort();
+async function applyOp(op) {
+  const branch = state.cfg.branch || 'main';
+  if (op.type === 'put') {
+    const res = await putFile(op.path, op.content, op.message, branch);
+    const note = state.db.notes[op.path];
+    if (note && res && res.content) note.sha = res.content.sha;
+  } else if (op.type === 'delete') {
+    await deleteFile(op.path, branch);
+  } else if (op.type === 'deleteTopic') {
+    const tree = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+    const blobs = (tree.tree || []).filter((t) => t.type === 'blob' && (t.path === op.path || t.path.startsWith(op.path + '/')));
+    for (const b of blobs) await deleteFile(b.path, branch);
+  } else if (op.type === 'move') {
+    const res = await putFile(op.to, op.content, op.message, branch);
+    await deleteFile(op.from, branch);
+    const note = state.db.notes[op.to];
+    if (note && res && res.content) note.sha = res.content.sha;
+  }
 }
 
-async function deleteCurrentTopic() {
-  if (!requireConfigured()) return;
-  const t = state.currentTopic;
-  if (t === ALL || t === '') return;
-  const files = state.tree
-    .filter((x) => x.type === 'blob' && (x.path === t || x.path.startsWith(t + '/')))
-    .map((x) => ({ path: x.path, sha: x.sha }));
-  if (!files.length) {
-    toast('В теме нет файлов для удаления');
+async function pullRemote() {
+  const branch = state.cfg.branch || 'main';
+  const data = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+  const tree = data.tree || [];
+  const remoteTopics = tree.filter((t) => t.type === 'tree').map((t) => t.path);
+  const remoteMd = new Map(tree.filter((t) => t.type === 'blob' && t.path.endsWith('.md')).map((b) => [b.path, b]));
+
+  const pendingTopics = new Set();
+  for (const o of state.db.queue) {
+    if (o.type === 'put' && o.path.endsWith('.gitkeep')) pendingTopics.add(o.path.replace(/\/?\.gitkeep$/, ''));
+  }
+  const topicSet = new Set(remoteTopics);
+  for (const t of state.db.topics) if (pendingTopics.has(t)) topicSet.add(t);
+  state.db.topics = [...topicSet].sort();
+
+  for (const [p, b] of remoteMd) {
+    const local = state.db.notes[p];
+    if (!local) {
+      state.db.notes[p] = { path: p, content: '', sha: b.sha, loading: true };
+    } else if (local.sha !== b.sha) {
+      local.sha = b.sha;
+      local.loading = true;
+    }
+  }
+  for (const p of Object.keys(state.db.notes)) {
+    if (!remoteMd.has(p)) delete state.db.notes[p];
+  }
+  saveDb();
+  renderAll();
+  fetchMissingContents();
+}
+
+const fetching = new Set();
+
+async function fetchMissingContents() {
+  const branch = state.cfg.branch || 'main';
+  const pending = Object.values(state.db.notes).filter((n) => n.loading && !fetching.has(n.path));
+  if (!pending.length) return;
+  const chunk = pending.slice(0, 4);
+  await Promise.all(chunk.map(async (n) => {
+    fetching.add(n.path);
+    try {
+      const data = await api(`${repoPath()}/contents/${encPath(n.path)}?ref=${encodeURIComponent(branch)}`);
+      const note = state.db.notes[n.path];
+      if (note) {
+        note.content = b64decode(data.content);
+        note.sha = data.sha;
+        note.loading = false;
+        saveDb();
+      }
+    } catch {
+      const note = state.db.notes[n.path];
+      if (note) note.loading = false;
+    } finally {
+      fetching.delete(n.path);
+    }
+  }));
+  renderEntries();
+  if (state.currentNotePath && state.db.notes[state.currentNotePath] && !$('#modal').classList.contains('hidden')) {
+    const note = state.db.notes[state.currentNotePath];
+    if (note.content) $('#modalContent').textContent = note.content;
+  }
+  if (Object.values(state.db.notes).some((n) => n.loading)) fetchMissingContents();
+}
+
+async function syncNow() {
+  if (!isConfigured()) {
+    updateSyncStatus();
     return;
   }
-  const ok = await confirmDialog(`Удалить тему «${t}» и все её записи (${files.length})?`);
-  if (!ok) return;
-  const paths = files.map((f) => f.path);
-  removeFromTree(paths, t);
-  state.favorites.delete(t);
-  saveFavorites();
-  paths.forEach((p) => state.contentCache.delete(p));
-  selectTopic('');
-  toast('Тема удалена');
-  queueMutation(async () => {
-    await deleteFiles(files, `Удалить тему «${t}»`);
-    await loadTree();
-  }).catch((e) => {
-    toast('Ошибка: ' + friendlyError(e));
-    loadTree().catch(() => {});
-  });
-}
-
-async function deleteCurrentNote() {
-  if (!requireConfigured()) return;
-  const path = state.currentNotePath;
-  if (!path) return;
-  const node = state.tree.find((t) => t.type === 'blob' && t.path === path);
-  if (!node) { toast('Файл не найден'); return; }
-  const ok = await confirmDialog(`Удалить запись «${path.split('/').pop()}»?`);
-  if (!ok) return;
-  $('#modal').classList.add('hidden');
-  state.currentNotePath = null;
-  state.contentCache.delete(path);
-  removeFromTree([path]);
-  renderTopics();
-  renderEntries();
-  toast('Запись удалена');
-  queueMutation(async () => {
-    await deleteFiles([{ path, sha: node.sha }], `Удалить запись ${path}`);
-    await loadTree();
-  }).catch((e) => {
-    toast('Ошибка: ' + friendlyError(e));
-    loadTree().catch(() => {});
-  });
+  if (/[^\x21-\x7e]/.test(state.cfg.token)) {
+    updateSyncStatus();
+    return;
+  }
+  if (state.syncing) {
+    state.syncAgain = true;
+    return;
+  }
+  state.syncing = true;
+  updateSyncStatus();
+  try {
+    while (state.db.queue.length) {
+      const op = state.db.queue[0];
+      op._started = true;
+      await applyOp(op);
+      const i = state.db.queue.indexOf(op);
+      if (i >= 0) state.db.queue.splice(i, 1);
+      saveDb();
+      updateSyncStatus();
+    }
+    await pullRemote();
+  } catch (e) {
+    if (!e.network) toast('Ошибка синхронизации: ' + friendlyError(e));
+  } finally {
+    state.syncing = false;
+    updateSyncStatus();
+    if (state.syncAgain) {
+      state.syncAgain = false;
+      scheduleSync();
+    }
+  }
 }
 
 let confirmResolve = null;
@@ -668,6 +884,28 @@ function closeConfirm(result) {
     confirmResolve = null;
     resolve(result);
   }
+}
+
+async function onDeleteTopicClick() {
+  const t = state.currentTopic;
+  if (t === ALL || t === '') return;
+  const count = Object.keys(state.db.notes).filter((p) => p.startsWith(t + '/')).length;
+  const ok = await confirmDialog(`Удалить тему «${t}» и все её записи (${count})?`);
+  if (!ok) return;
+  deleteTopic(t);
+  selectTopic('');
+  toast('Тема удалена');
+}
+
+async function onDeleteNoteClick() {
+  const path = state.currentNotePath;
+  if (!path) return;
+  const ok = await confirmDialog(`Удалить запись «${path.split('/').pop()}»?`);
+  if (!ok) return;
+  $('#modal').classList.add('hidden');
+  state.currentNotePath = null;
+  deleteNote(path);
+  toast('Запись удалена');
 }
 
 function openComposer() {
@@ -692,65 +930,29 @@ function closeTopicModal() {
   $('#topicModal').classList.add('hidden');
 }
 
-async function createTopic() {
+function sendNote() {
+  if (!requireConfigured()) return;
+  const text = $('#noteText').value.trim();
+  if (!text) { toast('Введите текст'); return; }
+  const topic = $('#topicSelect').value;
+  createNote(topic, text);
+  $('#noteText').value = '';
+  closeComposer();
+  selectTopic(topic);
+  toast('Запись добавлена');
+}
+
+function submitTopic() {
   if (!requireConfigured()) return;
   const parent = $('#topicParent').value;
   const name = $('#topicName').value.trim().replace(/^\/+|\/+$/g, '');
   if (!name) { toast('Введите название темы'); return; }
   const path = parent ? `${parent}/${name}` : name;
-  if (state.topics.includes(path)) { toast('Такая тема уже есть'); return; }
-  const btn = $('#createTopicBtn');
-  btn.disabled = true;
-  try {
-    await api(`${repoPath()}/contents/${encPath(path + '/.gitkeep')}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        message: `Создать тему «${path}»`,
-        content: b64encode(''),
-        branch: state.cfg.branch || 'main',
-      }),
-    });
-    $('#topicName').value = '';
-    closeTopicModal();
-    await loadTree();
-    selectTopic(path);
-    toast('Тема создана');
-  } catch (e) {
-    toast('Ошибка: ' + friendlyError(e));
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function sendNote() {
-  if (!requireConfigured()) return;
-  const text = $('#noteText').value.trim();
-  if (!text) { toast('Введите текст'); return; }
-  const topic = $('#topicSelect').value.replace(/^\/+|\/+$/g, '');
-  const now = new Date();
-  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-  const path = (topic ? topic + '/' : '') + stamp + '.md';
-  const btn = $('#sendBtn');
-  btn.disabled = true;
-  try {
-    await api(`${repoPath()}/contents/${encPath(path)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        message: `Запись в «${topic || 'корень'}» ${stamp}`,
-        content: b64encode(text),
-        branch: state.cfg.branch || 'main',
-      }),
-    });
-    $('#noteText').value = '';
-    closeComposer();
-    await loadTree();
-    selectTopic(topic);
-    toast('Запись отправлена');
-  } catch (e) {
-    toast('Ошибка: ' + friendlyError(e));
-  } finally {
-    btn.disabled = false;
-  }
+  if (!createTopic(parent, name)) return;
+  $('#topicName').value = '';
+  closeTopicModal();
+  selectTopic(path);
+  toast('Тема создана');
 }
 
 function openSettings() {
@@ -760,6 +962,13 @@ function openSettings() {
   $('#cfgBranch').value = c.branch || 'main';
   $('#cfgToken').value = c.token || '';
   $('#settingsPanel').classList.remove('hidden');
+}
+
+function renderAll() {
+  renderTopics();
+  fillTopicSelect($('#topicSelect'), state.currentTopic === ALL ? '' : state.currentTopic);
+  renderEntries();
+  updateSyncStatus();
 }
 
 function init() {
@@ -785,13 +994,10 @@ function init() {
       return;
     }
     saveCfg(cfg);
-    try {
-      await loadTree();
-      $('#settingsPanel').classList.add('hidden');
-      toast('Настройки сохранены');
-    } catch (e) {
-      toast('Ошибка: ' + friendlyError(e));
-    }
+    renderAll();
+    $('#settingsPanel').classList.add('hidden');
+    toast('Настройки сохранены');
+    syncNow();
   });
 
   on('#tabs', 'onclick', (e) => {
@@ -806,7 +1012,7 @@ function init() {
   on('#topicClose', 'onclick', closeTopicModal);
   on('#topicCancel', 'onclick', closeTopicModal);
   on('#topicModal', 'onclick', (e) => { if (e.target.id === 'topicModal') closeTopicModal(); });
-  on('#createTopicBtn', 'onclick', createTopic);
+  on('#createTopicBtn', 'onclick', submitTopic);
 
   on('#newNoteBtn', 'onclick', openComposer);
   on('#composerClose', 'onclick', closeComposer);
@@ -821,7 +1027,7 @@ function init() {
   }
 
   on('#favBtn', 'onclick', toggleFavorite);
-  on('#deleteTopicBtn', 'onclick', deleteCurrentTopic);
+  on('#deleteTopicBtn', 'onclick', onDeleteTopicClick);
 
   on('#dateFilterBtn', 'onclick', (e) => {
     e.stopPropagation();
@@ -845,15 +1051,32 @@ function init() {
 
   on('#modalClose', 'onclick', () => $('#modal').classList.add('hidden'));
   on('#modal', 'onclick', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
-  on('#historyBtn', 'onclick', () => loadHistory(state.currentNotePath, $('#historyList')));
-  on('#deleteNoteBtn', 'onclick', deleteCurrentNote);
+  on('#deleteNoteBtn', 'onclick', onDeleteNoteClick);
+  on('#moveSelect', 'onchange', (e) => {
+    const path = state.currentNotePath;
+    if (!path) return;
+    const newPath = moveNote(path, e.target.value);
+    if (newPath) {
+      state.currentNotePath = newPath;
+      $('#modalPath').textContent = newPath;
+      fillTopicSelect($('#moveSelect'), topicOfNote(newPath));
+    }
+  });
 
   on('#confirmYes', 'onclick', () => closeConfirm(true));
   on('#confirmNo', 'onclick', () => closeConfirm(false));
   on('#confirmModal', 'onclick', (e) => { if (e.target.id === 'confirmModal') closeConfirm(false); });
 
-  if (state.cfg.owner && state.cfg.repo && state.cfg.token) {
-    loadTree().catch((e) => toast('Ошибка: ' + friendlyError(e)));
+  renderAll();
+
+  if (isConfigured()) {
+    syncNow();
+    window.addEventListener('online', () => { updateSyncStatus(); syncNow(); });
+    window.addEventListener('offline', updateSyncStatus);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) syncNow();
+    });
+    setInterval(() => syncNow(), 20000);
   } else {
     openSettings();
     toast('Укажите владельца, репозиторий и токен');
