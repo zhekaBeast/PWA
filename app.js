@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.9';
+const APP_VERSION = '1.0.10';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -217,7 +217,10 @@ function allTopics() {
 }
 
 function topicLabel(path) {
-  return path ? `/${path}` : '/';
+  if (!path) return '/';
+  const prefix = `${path}/`;
+  const hasChildren = allTopics().some((t) => t.startsWith(prefix));
+  return `/${path}${hasChildren ? '/' : ''}`;
 }
 
 function topicOfNote(path) {
