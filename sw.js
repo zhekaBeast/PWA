@@ -1,5 +1,5 @@
-const CACHE = 'gitnotebook-v1.0.8';
-const ASSETS = ['./', './index.html', './app.js?v=16', './style.css?v=16', './icon.svg', './apple-touch-icon.png', './manifest.json'];
+const CACHE = 'gitnotebook-v1.0.9';
+const ASSETS = ['./', './index.html', './app.js?v=17', './style.css?v=17', './icon.svg', './apple-touch-icon.png', './manifest.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.8';
+const APP_VERSION = '1.0.9';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -216,6 +216,10 @@ function allTopics() {
   return [...set].sort();
 }
 
+function topicLabel(path) {
+  return path ? `/${path}` : '/';
+}
+
 function topicOfNote(path) {
   return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 }
@@ -299,7 +303,7 @@ function renderTopics() {
     box.appendChild(allRow);
 
     const tree = buildTopicTree(topics);
-    box.appendChild(renderNode({ name: 'Корень', path: '', children: tree.children }));
+    box.appendChild(renderNode({ name: '/', path: '', children: tree.children }));
   } else if (state.tab === 'list') {
     renderList(box, topics);
   } else if (state.tab === 'recent') {
@@ -317,8 +321,8 @@ function renderNode(node) {
 
   const label = document.createElement('button');
   label.className = 'topic' + (state.currentTopic === node.path ? ' active' : '');
-  label.textContent = node.name;
-  label.title = node.path || 'Корень';
+  label.textContent = node.path ? topicLabel(node.path) : node.name;
+  label.title = topicLabel(node.path);
   label.onclick = () => selectTopic(node.path);
   attachDrop(label, node.path);
   row.appendChild(label);
@@ -335,7 +339,7 @@ function renderNode(node) {
 }
 
 function renderList(box, topics) {
-  const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))];
+  const items = [{ path: '', label: '/' }, ...topics.map((p) => ({ path: p, label: topicLabel(p) }))];
   for (const it of items) {
     const row = document.createElement('div');
     row.className = 'topic-row';
@@ -352,7 +356,7 @@ function renderList(box, topics) {
 
 function renderRecent(box, topics) {
   const latest = latestByTopic();
-  const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))]
+  const items = [{ path: '', label: '/' }, ...topics.map((p) => ({ path: p, label: topicLabel(p) }))]
     .filter((it) => latest.has(it.path))
     .sort((a, b) => latest.get(b.path).localeCompare(latest.get(a.path)));
   if (!items.length) {
@@ -374,7 +378,7 @@ function renderRecent(box, topics) {
 }
 
 function renderFavorites(box, topics) {
-  const items = [{ path: '', label: 'Корень' }, ...topics.map((p) => ({ path: p, label: p }))]
+  const items = [{ path: '', label: '/' }, ...topics.map((p) => ({ path: p, label: topicLabel(p) }))]
     .filter((it) => state.favorites.has(it.path));
   if (!items.length) {
     box.innerHTML = '<div class="empty">Избранных тем нет</div>';
@@ -396,7 +400,7 @@ function renderFavorites(box, topics) {
 function fillTopicSelect(sel, selected) {
   if (!sel) return;
   sel.innerHTML = '';
-  const items = [{ path: '', label: 'Корень' }, ...allTopics().map((p) => ({ path: p, label: p }))];
+  const items = [{ path: '', label: '/' }, ...allTopics().map((p) => ({ path: p, label: topicLabel(p) }))];
   for (const it of items) {
     const opt = document.createElement('option');
     opt.value = it.path;
@@ -474,7 +478,7 @@ function renderEntries() {
   const list = $('#entries');
   if (!list) return;
   list.innerHTML = '';
-  $('#entriesTitle').textContent = state.currentTopic === ALL ? 'Все' : (state.currentTopic || 'Корень');
+  $('#entriesTitle').textContent = state.currentTopic === ALL ? 'Все' : topicLabel(state.currentTopic);
   updateDateFilterLabel();
   updateHeadButtons();
   renderCalendar();
@@ -489,7 +493,7 @@ function renderEntries() {
     item.draggable = true;
     const stamp = formatStamp(e.name) || e.name;
     const dir = topicOfNote(e.path);
-    item.innerHTML = `<span class="entry-head"><span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-topic">${escapeHtml(dir || 'Корень')}</span></span><span class="entry-text"></span>`;
+    item.innerHTML = `<span class="entry-head"><span class="entry-time">${escapeHtml(stamp)}</span><span class="entry-topic">${escapeHtml(topicLabel(dir))}</span></span><span class="entry-text"></span>`;
     item.querySelector('.entry-text').textContent = e.content || '…';
     item.onclick = () => openNote(e.path);
     item.addEventListener('dragstart', (ev) => {
@@ -975,7 +979,7 @@ async function onDeleteTopicClick() {
   const t = state.currentTopic;
   if (t === ALL || t === '') return;
   const count = Object.keys(state.db.notes).filter((p) => p.startsWith(t + '/')).length;
-  const ok = await confirmDialog(`Удалить тему «${t}» и все её записи (${count})?`);
+  const ok = await confirmDialog(`Удалить тему «${topicLabel(t)}» и все её записи (${count})?`);
   if (!ok) return;
   deleteTopic(t);
   selectTopic('');
