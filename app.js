@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -24,6 +24,7 @@ const state = {
   favorites: new Set(),
   currentNotePath: null,
   syncing: false,
+  searchQuery: '',
 };
 
 function emptyDb() {
@@ -440,14 +441,20 @@ function markedDates() {
 }
 
 function filteredEntries() {
-  const all = entriesFor(state.currentTopic);
-  if (!state.filterFrom) return all;
-  const from = state.filterFrom;
-  const to = state.filterTo || state.filterFrom;
-  return all.filter((e) => {
-    const d = entryDate(e.name);
-    return d && d >= from && d <= to;
-  });
+  let list = entriesFor(state.currentTopic);
+  if (state.filterFrom) {
+    const from = state.filterFrom;
+    const to = state.filterTo || state.filterFrom;
+    list = list.filter((e) => {
+      const d = entryDate(e.name);
+      return d && d >= from && d <= to;
+    });
+  }
+  const q = state.searchQuery.trim().toLowerCase();
+  if (q) {
+    list = list.filter((e) => e.content.toLowerCase().includes(q) || e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q));
+  }
+  return list;
 }
 
 function updateHeadButtons() {
@@ -473,7 +480,7 @@ function renderEntries() {
   renderCalendar();
   const entries = filteredEntries();
   if (!entries.length) {
-    list.innerHTML = '<div class="empty">Записей нет</div>';
+    list.innerHTML = `<div class="empty">${state.searchQuery.trim() ? 'Ничего не найдено' : 'Записей нет'}</div>`;
     return;
   }
   for (const e of entries) {
@@ -614,6 +621,47 @@ async function copyNoteText() {
   } catch {
     toast('Не удалось скопировать');
   }
+}
+
+function toggleSearch() {
+  const inp = $('#searchInput');
+  const btn = $('#searchBtn');
+  if (!inp) return;
+  const show = inp.classList.contains('hidden');
+  inp.classList.toggle('hidden', !show);
+  if (btn) btn.classList.toggle('active', show);
+  if (show) {
+    inp.focus();
+  } else {
+    inp.value = '';
+    state.searchQuery = '';
+    renderEntries();
+  }
+}
+
+function initSwipe() {
+  let start = null;
+  document.addEventListener('touchstart', (e) => {
+    if (!window.matchMedia('(max-width: 720px)').matches || e.touches.length !== 1) {
+      start = null;
+      return;
+    }
+    start = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    start = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const modalOpen = ['#modal', '#composer', '#topicModal', '#confirmModal', '#calendar']
+      .some((sel) => { const el = $(sel); return el && !el.classList.contains('hidden'); });
+    if (modalOpen) return;
+    const collapsed = document.body.classList.contains('themes-collapsed');
+    if (!collapsed && dx < 0) setThemesCollapsed(true);
+    else if (collapsed && dx > 0) setThemesCollapsed(false);
+  }, { passive: true });
 }
 
 function setThemesCollapsed(collapsed) {
@@ -1100,6 +1148,15 @@ function init() {
   on('#copyNoteBtn', 'onclick', copyNoteText);
   on('#collapseThemes', 'onclick', () => setThemesCollapsed(true));
   on('#themesOpen', 'onclick', () => setThemesCollapsed(false));
+  on('#searchBtn', 'onclick', toggleSearch);
+  const searchInput = $('#searchInput');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      state.searchQuery = searchInput.value;
+      renderEntries();
+    });
+  }
+  initSwipe();
   on('#moveSelect', 'onchange', (e) => {
     const path = state.currentNotePath;
     if (!path) return;

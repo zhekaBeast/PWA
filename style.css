@@ -52,6 +52,7 @@ button {
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 button.icon-btn { padding: 4px 9px; line-height: 1.2; }
+button.icon-btn.active { border-color: var(--accent); color: var(--accent); }
 button.danger { border-color: #ef4444; color: #fca5a5; }
 button.danger:hover { border-color: #ef4444; background: rgba(239, 68, 68, .15); }
 button.star { color: var(--muted); font-size: 15px; }
@@ -145,15 +146,13 @@ aside {
 .themes-open {
   position: fixed;
   left: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  bottom: 16px;
   z-index: 12;
-  padding: 10px 6px;
+  padding: 10px 12px;
   border-radius: 0 8px 8px 0;
   background: var(--panel-2);
   border-left: none;
-  font-size: 12px;
-  writing-mode: vertical-rl;
+  font-size: 13px;
 }
 body.themes-collapsed main { grid-template-columns: 1fr; }
 body.themes-collapsed aside { display: none; }
@@ -222,6 +221,7 @@ body.themes-collapsed aside { display: none; }
 .cal-selection { font-size: 11px; color: var(--muted); }
 .cal-foot button { padding: 4px 8px; font-size: 12px; }
 
+.search-input { margin-top: -4px; }
 .entries { display: flex; flex-direction: column; gap: 8px; }
 .entry {
   text-align: left;

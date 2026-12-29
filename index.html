@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <header>
@@ -52,6 +52,7 @@
       <div class="entries-head">
         <h2 id="entriesTitle">Корень</h2>
         <div class="head-actions">
+          <button id="searchBtn" class="icon-btn" title="Поиск">🔍</button>
           <button id="favBtn" class="icon-btn star" title="В избранное">☆</button>
           <button id="newNoteBtn" class="icon-btn" title="Новая запись">+</button>
           <div class="date-filter">
@@ -75,6 +76,7 @@
           <button id="deleteTopicBtn" class="icon-btn danger" title="Удалить тему">✕</button>
         </div>
       </div>
+      <input id="searchInput" class="search-input hidden" placeholder="Поиск по записям…">
       <div id="entries" class="entries"></div>
     </section>
   </main>
@@ -142,6 +144,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>
