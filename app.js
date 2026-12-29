@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.10';
+const APP_VERSION = '1.0.11';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -324,14 +324,14 @@ function renderNode(node) {
 
   const label = document.createElement('button');
   label.className = 'topic' + (state.currentTopic === node.path ? ' active' : '');
-  label.textContent = node.path ? topicLabel(node.path) : node.name;
+  const hasChildren = node.children.length > 0;
+  label.textContent = node.path ? node.name + (hasChildren ? '/' : '') : '/';
   label.title = topicLabel(node.path);
   label.onclick = () => selectTopic(node.path);
   attachDrop(label, node.path);
   row.appendChild(label);
   wrap.appendChild(row);
 
-  const hasChildren = node.children.length > 0;
   if (hasChildren && state.expanded.has(node.path)) {
     const children = document.createElement('div');
     children.className = 'tree-children';
