@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -27,7 +27,7 @@ const state = {
 };
 
 function emptyDb() {
-  return { topics: [], notes: {}, queue: [] };
+  return { topics: [], notes: {}, queue: [], deleted: [], deletedTopics: [] };
 }
 
 function loadCfg() {
@@ -46,6 +46,8 @@ function loadDb() {
       topics: Array.isArray(raw.topics) ? raw.topics : [],
       notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
       queue: Array.isArray(raw.queue) ? raw.queue : [],
+      deleted: Array.isArray(raw.deleted) ? raw.deleted : [],
+      deletedTopics: Array.isArray(raw.deletedTopics) ? raw.deletedTopics : [],
     };
   } catch {
     return emptyDb();
@@ -591,6 +593,35 @@ function toggleFavorite() {
   if (state.tab === 'favorites') renderTopics();
 }
 
+async function copyNoteText() {
+  const note = state.db.notes[state.currentNotePath];
+  if (!note) return;
+  const text = note.content || $('#modalContent').textContent || '';
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast('Текст скопирован');
+  } catch {
+    toast('Не удалось скопировать');
+  }
+}
+
+function setThemesCollapsed(collapsed) {
+  document.body.classList.toggle('themes-collapsed', collapsed);
+  const btn = $('#themesOpen');
+  if (btn) btn.classList.toggle('hidden', !collapsed);
+}
+
 function updateSyncStatus() {
   const el = $('#syncStatus');
   if (!el) return;
@@ -635,10 +666,15 @@ function createTopic(parent, name) {
   return true;
 }
 
+function addTombstone(path) {
+  if (!state.db.deleted.includes(path)) state.db.deleted.push(path);
+}
+
 function deleteNote(path) {
   const note = state.db.notes[path];
   if (!note) return;
   delete state.db.notes[path];
+  addTombstone(path);
   const putIdx = state.db.queue.findIndex((o) => o.type === 'put' && o.path === path && !o._started);
   if (putIdx >= 0) {
     state.db.queue.splice(putIdx, 1);
@@ -653,7 +689,11 @@ function deleteNote(path) {
 
 function deleteTopic(topic) {
   const paths = Object.keys(state.db.notes).filter((p) => p === topic || p.startsWith(topic + '/'));
-  paths.forEach((p) => delete state.db.notes[p]);
+  paths.forEach((p) => {
+    delete state.db.notes[p];
+    addTombstone(p);
+  });
+  if (!state.db.deletedTopics.includes(topic)) state.db.deletedTopics.push(topic);
   state.db.topics = state.db.topics.filter((t) => t !== topic && !t.startsWith(topic + '/'));
   state.db.queue = state.db.queue.filter((o) => {
     if (o._started) return true;
@@ -681,6 +721,7 @@ function moveNote(notePath, targetTopic) {
   delete state.db.notes[notePath];
   note.path = newPath;
   state.db.notes[newPath] = note;
+  addTombstone(notePath);
   const putOp = state.db.queue.find((o) => o.type === 'put' && o.path === notePath && !o._started);
   if (putOp) {
     putOp.path = newPath;
@@ -768,9 +809,15 @@ async function pullRemote() {
   const branch = state.cfg.branch || 'main';
   const data = await api(`${repoPath()}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
   const tree = data.tree || [];
-  const remoteTopics = tree.filter((t) => t.type === 'tree').map((t) => t.path);
   const remoteMd = new Map(tree.filter((t) => t.type === 'blob' && t.path.endsWith('.md')).map((b) => [b.path, b]));
 
+  // tombstones live until remote stops reporting the deleted path (tree API may lag)
+  state.db.deleted = state.db.deleted.filter((p) => remoteMd.has(p));
+  state.db.deletedTopics = state.db.deletedTopics.filter((t) => tree.some((x) => x.path === t || x.path.startsWith(t + '/')));
+  const deletedSet = new Set(state.db.deleted);
+  const isDeletedTopic = (p) => state.db.deletedTopics.some((t) => p === t || p.startsWith(t + '/'));
+
+  const remoteTopics = tree.filter((t) => t.type === 'tree').map((t) => t.path).filter((p) => !isDeletedTopic(p));
   const pendingTopics = new Set();
   for (const o of state.db.queue) {
     if (o.type === 'put' && o.path.endsWith('.gitkeep')) pendingTopics.add(o.path.replace(/\/?\.gitkeep$/, ''));
@@ -780,6 +827,7 @@ async function pullRemote() {
   state.db.topics = [...topicSet].sort();
 
   for (const [p, b] of remoteMd) {
+    if (deletedSet.has(p) || isDeletedTopic(p)) continue;
     const local = state.db.notes[p];
     if (!local) {
       state.db.notes[p] = { path: p, content: '', sha: b.sha, loading: true };
@@ -787,9 +835,6 @@ async function pullRemote() {
       local.sha = b.sha;
       local.loading = true;
     }
-  }
-  for (const p of Object.keys(state.db.notes)) {
-    if (!remoteMd.has(p)) delete state.db.notes[p];
   }
   saveDb();
   renderAll();
@@ -1052,6 +1097,9 @@ function init() {
   on('#modalClose', 'onclick', () => $('#modal').classList.add('hidden'));
   on('#modal', 'onclick', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
   on('#deleteNoteBtn', 'onclick', onDeleteNoteClick);
+  on('#copyNoteBtn', 'onclick', copyNoteText);
+  on('#collapseThemes', 'onclick', () => setThemesCollapsed(true));
+  on('#themesOpen', 'onclick', () => setThemesCollapsed(false));
   on('#moveSelect', 'onchange', (e) => {
     const path = state.currentNotePath;
     if (!path) return;
@@ -1080,6 +1128,12 @@ function init() {
   } else {
     openSettings();
     toast('Укажите владельца, репозиторий и токен');
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
   }
 }
 

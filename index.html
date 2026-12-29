@@ -7,7 +7,8 @@
   <title>Гит-блокнот</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <header>
@@ -42,6 +43,7 @@
           <button class="tab" data-tab="favorites">Избранные</button>
         </div>
         <button id="newTopicBtn" class="icon-btn" title="Новая тема">+</button>
+        <button id="collapseThemes" class="icon-btn" title="Свернуть темы">‹</button>
       </div>
       <div id="topics" class="topics"></div>
     </aside>
@@ -117,6 +119,7 @@
       <pre id="modalContent" class="modal-content"></pre>
       <div class="modal-actions">
         <label class="move-label">Переместить в<select id="moveSelect"></select></label>
+        <button id="copyNoteBtn">Скопировать текст</button>
         <button id="deleteNoteBtn" class="danger">✕ Удалить запись</button>
       </div>
     </div>
@@ -135,8 +138,10 @@
     </div>
   </div>
 
+  <button id="themesOpen" class="themes-open hidden" title="Показать темы">Темы ›</button>
+
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
