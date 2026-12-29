@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
   <header>
@@ -16,22 +16,20 @@
     <div class="header-actions">
       <span id="syncStatus" class="sync-status"></span>
       <span id="repoLabel" class="repo-label"></span>
-      <button id="settingsBtn" class="icon-btn" title="Настройки">⚙</button>
+      <button id="settingsBtn" class="icon-btn" title="Настройки">⚙️</button>
     </div>
   </header>
 
   <main>
     <aside>
-      <div class="aside-head">
-        <button id="newTopicBtn" class="icon-btn" title="Новая тема">+</button>
-        <button id="collapseThemes" class="icon-btn" title="Свернуть темы">‹</button>
-      </div>
       <div id="topics" class="topics"></div>
       <div class="tabs" id="tabs">
         <button class="tab active" data-tab="topics" title="Дерево тем">🌳</button>
         <button class="tab" data-tab="list" title="Все темы списком">☰</button>
         <button class="tab" data-tab="recent" title="Недавние">🕘</button>
-        <button class="tab" data-tab="favorites" title="Избранные">★</button>
+        <button class="tab" data-tab="favorites" title="Избранные">⭐</button>
+        <button id="newTopicBtn" class="icon-btn" title="Новая тема">➕</button>
+        <button id="collapseThemes" class="icon-btn" title="Свернуть темы">◀️</button>
       </div>
     </aside>
 
@@ -40,15 +38,15 @@
         <h2 id="entriesTitle">Корень</h2>
         <div class="head-actions">
           <button id="searchBtn" class="icon-btn" title="Поиск">🔍</button>
-          <button id="favBtn" class="icon-btn star" title="В избранное">☆</button>
-          <button id="newNoteBtn" class="icon-btn" title="Новая запись">+</button>
+          <button id="favBtn" class="icon-btn star" title="В избранное">⭐</button>
+          <button id="newNoteBtn" class="icon-btn" title="Новая запись">➕</button>
           <div class="date-filter">
             <button id="dateFilterBtn" class="date-filter-btn">Все дни</button>
             <div id="calendar" class="calendar hidden">
               <div class="cal-head">
-                <button id="calPrev" class="icon-btn">‹</button>
+                <button id="calPrev" class="icon-btn">◀️</button>
                 <span id="calTitle" class="cal-title"></span>
-                <button id="calNext" class="icon-btn">›</button>
+                <button id="calNext" class="icon-btn">▶️</button>
               </div>
               <div class="cal-weekdays">
                 <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
@@ -60,7 +58,7 @@
               </div>
             </div>
           </div>
-          <button id="deleteTopicBtn" class="icon-btn danger" title="Удалить тему">✕</button>
+          <button id="deleteTopicBtn" class="icon-btn danger" title="Удалить тему">🗑️</button>
         </div>
       </div>
       <input id="searchInput" class="search-input hidden" placeholder="Поиск по записям…">
@@ -72,7 +70,7 @@
     <div class="modal-box composer-box">
       <div class="modal-head">
         <h2>Новая запись</h2>
-        <button id="composerClose" class="icon-btn">✕</button>
+        <button id="composerClose" class="icon-btn">✖️</button>
       </div>
       <label>Тема<select id="topicSelect"></select></label>
       <textarea id="noteText" placeholder="Текст записи… (Ctrl+Enter — отправить)"></textarea>
@@ -87,7 +85,7 @@
     <div class="modal-box composer-box">
       <div class="modal-head">
         <h2>Новая тема</h2>
-        <button id="topicClose" class="icon-btn">✕</button>
+        <button id="topicClose" class="icon-btn">✖️</button>
       </div>
       <label>Родительская тема<select id="topicParent"></select></label>
       <label>Название темы<input id="topicName" placeholder="например, работа"></label>
@@ -102,7 +100,7 @@
     <div class="modal-box composer-box">
       <div class="modal-head">
         <h2>Настройки</h2>
-        <button id="closeSettings" class="icon-btn" title="Закрыть и сохранить">✕</button>
+        <button id="closeSettings" class="icon-btn" title="Закрыть и сохранить">✖️</button>
       </div>
       <label>Владелец репозитория<input id="cfgOwner" placeholder="username"></label>
       <label>Репозиторий<input id="cfgRepo" placeholder="notes"></label>
@@ -116,14 +114,14 @@
     <div class="modal-box">
       <div class="modal-head">
         <h2 id="modalTitle"></h2>
-        <button id="modalClose" class="icon-btn">✕</button>
+        <button id="modalClose" class="icon-btn">✖️</button>
       </div>
       <div id="modalPath" class="modal-path"></div>
       <pre id="modalContent" class="modal-content"></pre>
       <div class="modal-actions">
         <label class="move-label">Переместить в<select id="moveSelect"></select></label>
-        <button id="copyNoteBtn">Скопировать текст</button>
-        <button id="deleteNoteBtn" class="danger">✕ Удалить запись</button>
+        <button id="copyNoteBtn" class="icon-btn" title="Скопировать текст">📋</button>
+        <button id="deleteNoteBtn" class="icon-btn danger" title="Удалить запись">🗑️</button>
       </div>
     </div>
   </div>
@@ -141,10 +139,10 @@
     </div>
   </div>
 
-  <button id="themesOpen" class="themes-open hidden" title="Показать темы">Темы ›</button>
+  <button id="themesOpen" class="themes-open hidden" title="Показать темы">📁 Темы</button>
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

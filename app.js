@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.4';
+const APP_VERSION = '1.0.5';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';
@@ -420,10 +420,7 @@ function fillTopicSelect(sel, selected) {
 function expandTo(path) {
   state.expanded = new Set();
   if (path === ALL) return;
-  if (path === '') {
-    state.expanded.add('');
-    return;
-  }
+  state.expanded.add('');
   let cur = '';
   for (const part of path.split('/')) {
     cur = cur ? `${cur}/${part}` : part;
@@ -479,7 +476,7 @@ function updateHeadButtons() {
   star.classList.toggle('hidden', isAll);
   delTopic.classList.toggle('hidden', isAll || state.currentTopic === '');
   const fav = state.favorites.has(state.currentTopic);
-  star.textContent = fav ? '★' : '☆';
+  star.textContent = '⭐';
   star.classList.toggle('active', fav);
   star.title = fav ? 'Убрать из избранных' : 'В избранное';
 }
