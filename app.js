@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.6';
+const APP_VERSION = '1.0.7';
 const LS_KEY = 'gitnotebook-config';
 const DB_PREFIX = 'gitnotebook-db:';
 const FAV_KEY_PREFIX = 'gitnotebook-favorites';

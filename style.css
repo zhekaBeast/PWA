@@ -178,7 +178,8 @@ aside {
   border-radius: 0 8px 8px 0;
   background: var(--panel-2);
   border-left: none;
-  font-size: 13px;
+  font-size: 17px;
+  line-height: 1;
 }
 body.themes-collapsed main { grid-template-columns: 1fr; }
 @media (min-width: 721px) {
